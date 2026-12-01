@@ -7423,7 +7423,8 @@ def fill_wtabl(dict_or_list, object, set_editeble_col_nomera={}, ogr_maxshir_kol
 
             object_tbl.horizontalHeader().setMinimumSectionSize(1)
             object_tbl.horizontalHeader().setDefaultSectionSize(20)
-            object_tbl.verticalHeader().setMinimumSectionSize(1)
+            object_tbl._mes_profile_fill_table = True
+            __apply_profile_table_minimum(object_tbl)
             object_tbl.verticalHeader().setDefaultSectionSize(20)
 
             #object_tbl.resizeColumnsToContents()
@@ -8026,6 +8027,32 @@ def install_qt_russian_locale(app: QtWidgets.QApplication): #01.07.2026
             translators.append(translator)
 
     app._qt_ru_translators = translators
+
+def __apply_profile_table_minimum(table):
+    app = QtWidgets.QApplication.instance()
+    minimum = 1
+    if getattr(app, '_mes_font_size_rule', ''):
+        table.ensurePolished()
+        minimum = table.fontMetrics().height() + 4
+    table.verticalHeader().setMinimumSectionSize(minimum)
+
+
+def apply_app_font_size(size: int | None):
+    app = QtWidgets.QApplication.instance()
+    if not isinstance(app, QtWidgets.QApplication):
+        return
+    old_rule = getattr(app, '_mes_font_size_rule', '')
+    rule = f'\nQWidget {{ font-size: {size}pt; }}\n' if size is not None else ''
+    if not old_rule and not rule:
+        return
+    old_css = app.styleSheet()
+    css = old_css.replace(old_rule, '', 1) if old_rule else old_css
+    app._mes_font_size_rule = rule
+    if old_css != css + rule:
+        app.setStyleSheet(css + rule)
+        for widget in app.allWidgets():
+            if isinstance(widget, QtWidgets.QTableWidget) and getattr(widget, '_mes_profile_fill_table', False):
+                __apply_profile_table_minimum(widget)
 
 def load_css(self, add_menu: bool = True):
     try:

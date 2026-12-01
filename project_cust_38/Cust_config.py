@@ -11,8 +11,9 @@ import config
 import project_cust_38.Cust_emoji as CEMOJ
 
 try:
-    from PyQt5 import QtWidgets
+    from PyQt5 import QtCore, QtWidgets
 except:
+    QtCore = None
     print(f'Cust_config err import QtWidgets')
 import project_cust_38.Cust_Functions as F
 import project_cust_38.Cust_SQLite as CSQ
@@ -959,6 +960,15 @@ class User_config(metaclass=SingletonMeta):  # noqa
                 'type': 'combo_box',
                 'list': list_thems,
                 'necessary_reload': False,
+            },
+            'ui_font_size': {
+                'Параметр': 'Базовый размер шрифта',
+                'Значение': '',
+                'Примечание': 'Размер шрифта в таблицах',
+                'Default_val': 'По умолчанию',
+                'type': 'combo_box',
+                'list': ['По умолчанию'] + [str(size) for size in range(8, 17)],
+                'necessary_reload': False,
             }
         }
 
@@ -969,6 +979,7 @@ class User_config(metaclass=SingletonMeta):  # noqa
         self.ERP_base: Erp_base | None = None
         self.DO_base: Erp_base | None = None
         self.css_theme = None
+        self.ui_font_size = None
         self.Organization = None
         self.User: User_emploee | None = None
 
@@ -1020,19 +1031,58 @@ class User_config(metaclass=SingletonMeta):  # noqa
     def set_not_dev(self):
         self.common_config.developers = self.common_config.developers.replace(F.user_name(), '')
 
+    def __profile_settings(self):
+        if QtCore is None:
+            return None
+        app_name = os.path.splitext(F.name_of_executable_file_c() or '')[0]
+        config_dir = QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.GenericConfigLocation)
+        if not app_name or not config_dir:
+            return None
+        path = os.path.join(config_dir, 'MEASURE', app_name, 'user_config.ini')
+        return QtCore.QSettings(path, QtCore.QSettings.IniFormat)
+
+    @staticmethod
+    def __write_profile_values(settings, values):
+        for param, value in values.items():
+            settings.setValue(param, value)
+        settings.setValue('profile_version', 1)
+        settings.sync()
+        if settings.status() != QtCore.QSettings.NoError:
+            logging.warning('[Cust_config.User_config] Не удалось сохранить профиль: %s', settings.fileName())
+            return False
+        return True
+
+    def __load_profile_values(self):
+        settings = self.__profile_settings()
+        if settings is not None and settings.contains('profile_version'):
+            return {param: settings.value(param, '', type=str) for param in self.__data_config_sample}
+
+        try:
+            legacy_data = load_tmp_stukt('user_config', {})
+        except (OSError, EOFError):
+            logging.warning('[Cust_config.User_config] Не удалось прочитать прежний профиль', exc_info=True)
+            legacy_data = {}
+
+        values = {}
+        if isinstance(legacy_data, dict):
+            for param in self.__data_config_sample:
+                row = legacy_data.get(param)
+                if isinstance(row, dict) and row.get('Значение') is not None:
+                    values[param] = str(row['Значение'])
+        if settings is not None:
+            self.__write_profile_values(settings, values)
+        return values
+
     def load_config(self=None):
         app_args = F.parse_args(sys.argv)
         if 'UserMode' in app_args:
             self.user_mode = app_args['UserMode']
-        data = load_tmp_stukt('user_config', copy.deepcopy(self.__data_config_sample))  # 02.03.2026
-        if app_args:
-            for k, v in app_args.items():
-                if k in data and 'Значение' in data[k]:
-                    data[k]['Значение'] = v
+        values = self.__load_profile_values()
         data_config = copy.deepcopy(self.__data_config_sample)
         for param, dic in data_config.items():
-            if param in data:
-                dic['Значение'] = data[param]['Значение']
+            dic['Значение'] = app_args.get(param, values.get(param, ''))
+            if param == 'ui_font_size' and dic['Значение'] not in dic['list']:
+                dic['Значение'] = dic['Default_val']
             if dic['Значение'] == '':
                 if dic['Default_val'] == '':
                     if isinstance(dic['list'], list):
@@ -1040,7 +1090,7 @@ class User_config(metaclass=SingletonMeta):  # noqa
                 else:
                     dic['Значение'] = dic['Default_val']
             dic['list'] = str(dic['list'])
-            exec(f'self.{param} = {dic}')
+            setattr(self, param, dic)
         self._data_config = data_config
 
         if self.ERP_base_name is not None:
@@ -1049,12 +1099,23 @@ class User_config(metaclass=SingletonMeta):  # noqa
             self.DO_base = Erp_base(self.DO_base_name['Значение'], self.common_config.db_users)
 
     def save_config(self, new_tbl: dict):
-        data_config = copy.deepcopy(self.__data_config_sample)
-        for param, dic in data_config.items():
+        values = {}
+        for param in self.__data_config_sample:
             if param in new_tbl:
-                dic['Значение'] = new_tbl[param]['Значение']
-        save_tmp_stukt(data_config, 'user_config')
+                value = new_tbl[param]['Значение']
+                if value != self._data_config[param]['Значение']:
+                    values[param] = value
+        settings = self.__profile_settings()
+        if settings is None and values:
+            data_config = copy.deepcopy(self.__data_config_sample)
+            values = self.__load_profile_values() | values
+            for param, value in values.items():
+                data_config[param]['Значение'] = value
+            save_tmp_stukt(data_config, 'user_config')
+        elif settings is not None and values and not self.__write_profile_values(settings, values):
+            return False
         self.load_config()
+        return True
 
     def tbl_config(self):
         tbl = F.dict_of_dicts_to_list_of_lists(self._data_config, 'Nick_name')
@@ -1098,6 +1159,8 @@ class User_config(metaclass=SingletonMeta):  # noqa
         window.ERP_base_name = f'{self.ERP_base_name["Значение"]}'
         window.USER_CONFIG: User_config = self
         CQT.load_css(window)
+        font_size = self.ui_font_size['Значение']
+        CQT.apply_app_font_size(None if font_size == self.ui_font_size['Default_val'] else int(font_size))
         CQT.install_qt_russian_locale(QtWidgets.QApplication.instance())
 
         window.place: Place = Config.place
@@ -1137,6 +1200,8 @@ class User_config(metaclass=SingletonMeta):  # noqa
             nf_val = CQT.num_col_by_name_c(tbl, 'Значение')
             nf_type = CQT.num_col_by_name_c(tbl, 'type')
             nf_list = CQT.num_col_by_name_c(tbl, 'list')
+            nf_name = CQT.num_col_by_name_c(tbl, 'Nick_name')
+            value_width = 90
             for i in range(tbl.rowCount()):
                 if tbl.item(i, nf_list).text() == None:
                     continue
@@ -1148,17 +1213,27 @@ class User_config(metaclass=SingletonMeta):  # noqa
                     val = tbl.item(i, nf_val).text()
                     CQT.add_combobox('', tbl, i, nf_val, list=eval(tbl.item(i, nf_list).text()), first_void=False,
                                      conn_func=set_val_str)
-                    tbl.cellWidget(i, nf_val).setCurrentText(val)
-            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'Nick_name'), True)
+                    combo = tbl.cellWidget(i, nf_val)
+                    combo.setCurrentText(val)
+                    if tbl.item(i, nf_name).text() == 'ui_font_size':
+                        size_hint = combo.sizeHint()
+                        value_width = max(value_width, size_hint.width() + 4)
+                        tbl.setRowHeight(i, max(tbl.rowHeight(i), size_hint.height()))
+            tbl.setColumnHidden(nf_name, True)
             tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'Default_val'), True)
             tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'type'), True)
             tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'list'), True)
             tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'necessary_reload'), True)
-            tbl.setColumnWidth(nf_val, 90)
+            tbl.setColumnWidth(nf_val, value_width)
+
+        saved = False
 
         def apply_new_vals(tbl):
+            nonlocal saved
             data = F.deploy_dict_c(CQT.list_from_wtabl_c(tbl, rez_dict=True), 'Nick_name')
-            User_config().save_config(data)
+            saved = self.save_config(data)
+            if not saved:
+                CQT.msgbox('Не удалось сохранить пользовательские настройки')
 
         old_config = copy.deepcopy(data_config)
         NAME_MODULE_BASE = ''
@@ -1169,13 +1244,15 @@ class User_config(metaclass=SingletonMeta):  # noqa
                                     style_icon='SP_MessageBoxQuestion', func_oform_tbl=oforml,
                                     func_btn0=apply_new_vals)
 
-        if not rez == False:
+        if saved and rez != False:
             data_config = self.tbl_config()
             fl_reload = False
             for elem in data_config:
                 for elem_old in old_config:
                     if elem['Nick_name'] == elem_old['Nick_name']:
-                        if elem['Значение'] != elem_old['Значение'] and elem['necessary_reload']:
+                        reset_font_size = (elem['Nick_name'] == 'ui_font_size' and
+                                           elem['Значение'] == elem['Default_val'])
+                        if elem['Значение'] != elem_old['Значение'] and (elem['necessary_reload'] or reset_font_size):
                             fl_reload = True
                             break
                 if fl_reload:
