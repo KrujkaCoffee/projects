@@ -603,7 +603,8 @@ QPlainTextEdit[readOnly="true"] {
 """
 
 FILTR_TOOLTIP = f"""фильтр по вхождению: \n* - любой символ\n! - не\n= - полное совпадение\n| - ИЛИ\n& - И
-                        \n'... - RegEx \nдаты: <24-11-11 & >24-11-01 или >сегодня(-5) & <now()"""
+                        \n'... - RegEx \nдаты: <24-11-11 & >24-11-01 или >сегодня(-5) & <now()\n
+                            числа: <100 или >=31.72"""
 
 class ThemeManager:
 
@@ -4011,6 +4012,8 @@ class PriorityTableSort(QtCore.QObject):
         self._headers = {}
         self._restore_column_selection = set()
         self._ctrl_mouse_header = None
+        self._arrow_icons = {}
+        self._marked_header_items = {}
         self._bind_table(table)
 
     @classmethod
@@ -4031,6 +4034,8 @@ class PriorityTableSort(QtCore.QObject):
                 sorter._toggle_header(header)
         if enabled:
             sorter._sort()
+        else:
+            sorter._update_header_arrows()
 
     def _bind_table(self, table):
         header = table.horizontalHeader()
@@ -4055,13 +4060,64 @@ class PriorityTableSort(QtCore.QObject):
             if header in self._restore_column_selection:
                 header.sectionPressed.connect(table.selectColumn)
                 self._restore_column_selection.remove(header)
-            header.setSortIndicatorShown(False)
 
     @staticmethod
     def _field_name(table, column):
         item = table.horizontalHeaderItem(column)
         if item is not None:
             return item.data(Qt.UserRole) or item.text()
+
+    def _arrow_icon(self, order):
+        if order not in self._arrow_icons:
+            icon = QtGui.QIcon()
+            tip_y, tail_y = (3, 11) if order == Qt.AscendingOrder else (11, 3)
+            path = QtGui.QPainterPath()
+            path.moveTo(7, tail_y)
+            path.lineTo(7, tip_y)
+            path.moveTo(3, 7)
+            path.lineTo(7, tip_y)
+            path.lineTo(11, 7)
+            for scale in (1, 2):
+                pixmap = QtGui.QPixmap(14 * scale, 14 * scale)
+                pixmap.setDevicePixelRatio(scale)
+                pixmap.fill(Qt.transparent)
+                painter = QtGui.QPainter(pixmap)
+                painter.setRenderHint(QtGui.QPainter.Antialiasing)
+                for color, width in ((QtGui.QColor('#f6f7f8'), 4), (QtGui.QColor('#23313f'), 2)):
+                    painter.setPen(QtGui.QPen(color, width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                    painter.drawPath(path)
+                painter.end()
+                icon.addPixmap(pixmap)
+            self._arrow_icons[order] = icon
+        return self._arrow_icons[order]
+
+    def _update_header_arrows(self):
+        criteria = self.criteria if self.enabled else {}
+        primary = next(iter(criteria), None)
+        marked = {}
+        for header, table in self._headers.items():
+            header.setSortIndicatorShown(False)
+            for column in range(table.columnCount()):
+                item = table.horizontalHeaderItem(column)
+                if item is None:
+                    continue
+                item_id = id(item)
+                old = self._marked_header_items.get(item_id)
+                name = self._field_name(table, column)
+                order = criteria.get(name)
+                if order is None:
+                    if old is not None:
+                        item.setData(Qt.DecorationRole, old[2])
+                    continue
+                if old is None or old[1] != order:
+                    original = old[2] if old is not None else item.data(Qt.DecorationRole)
+                    item.setIcon(self._arrow_icon(order))
+                    marked[item_id] = (item, order, original)
+                else:
+                    marked[item_id] = old
+                if name == primary:
+                    header.setSortIndicator(column, order)
+        self._marked_header_items = marked
 
     def eventFilter(self, viewport, event):
         if not self.enabled:
@@ -4145,8 +4201,7 @@ class PriorityTableSort(QtCore.QObject):
         columns = {self._field_name(table, column): column for column in range(table.columnCount())}
         self.criteria = {name: order for name, order in self.criteria.items() if name in columns}
         if not self.criteria:
-            for header in self._headers:
-                header.setSortIndicatorShown(False)
+            self._update_header_arrows()
             return
 
         rows = list(range(table.rowCount()))
@@ -4177,13 +4232,7 @@ class PriorityTableSort(QtCore.QObject):
                     table.model().sort(rank_column, Qt.AscendingOrder)
                 finally:
                     table.removeColumn(rank_column)
-            name, order = next(iter(self.criteria.items()))
-            for header, source in self._headers.items():
-                column = columns[name] if source is table else next(
-                    (i for i in range(source.columnCount()) if self._field_name(source, i) == name), None)
-                if column is not None:
-                    header.setSortIndicator(column, order)
-                header.setSortIndicatorShown(column is not None)
+            self._update_header_arrows()
 
 
 @dataclass
@@ -12322,6 +12371,7 @@ def apply_filtr_c(self, tblf, tbl,save_data=True,get_dict_by_fild:None|str=None)
                 # ====================================================
             KEYWORD_DATE_COMPARE = 'dt:'
             SET_SIGNS_FOR_DATE_COMPARE = {'>','<','=','&'}
+            SIGNS_FOR_NUMERIC_COMPARE = ('>','<','<=','>=')
             list_date_masks=["%Y-%m-%d %H:%M:%S",
                              "%Y-%m-%d",
                              "%d.%m.%Y",
@@ -12379,6 +12429,9 @@ def apply_filtr_c(self, tblf, tbl,save_data=True,get_dict_by_fild:None|str=None)
             for i in range(tbl.rowCount()):  # по строкам
                 flag_ost = True
                 for j in range(len(filtr[0])):  # по полям фильтра
+
+                    fl_easy_filtr = True
+
                     filtr_word = filtr[0][j].strip()
                     if filtr_word == '':
                         continue
@@ -12387,32 +12440,54 @@ def apply_filtr_c(self, tblf, tbl,save_data=True,get_dict_by_fild:None|str=None)
                     val_word = ''
                     if tbl.item(i, j) != None:
                         val_word = tbl.item(i, j).text().strip().lower()
+
                     if len(filtr_word) > 1 and "'" == filtr_word[0]:#ругулярки
                         filtr_word = filtr_word[1:]
                         flag_ost = re.match(fr'{filtr_word}', fr'{val_word}')
                         if flag_ost == None:
                             flag_ost = False
-                    else:
-                        if filtr_word.startswith(KEYWORD_DATE_COMPARE):
+                        fl_easy_filtr = False
+                    elif filtr_word.startswith(KEYWORD_DATE_COMPARE):#dt
 
-                            fl_val_date = False
-                            for mask in list_date_masks:
-                                if F.is_date(val_word, mask):
-                                    val_date_word = f'F.strtodate("{val_word}","{mask}")'
-                                    fl_val_date=True
-                                    break
-                            if not fl_val_date:
-                                flag_ost = False
-                            else:
-                                flag_ost = True
-                                list_filtr_dates = filtr_word.replace("=","==").replace(KEYWORD_DATE_COMPARE,'').split('&')
-                                for filtr_date in list_filtr_dates:
-                                    if not eval(f'{val_date_word}{filtr_date}'):
-                                        flag_ost= False
-                                        break
+                        fl_val_date = False
+                        for mask in list_date_masks:
+                            if F.is_date(val_word, mask):
+                                val_date_word = f'F.strtodate("{val_word}","{mask}")'
+                                fl_val_date=True
+                                break
+                        if not fl_val_date:
+                            flag_ost = False
                         else:
-                            filtr_word = filtr_word.lower()
-                            flag_ost = easy_filtr(filtr_word, val_word)#текстовый
+                            flag_ost = True
+                            list_filtr_dates = filtr_word.replace("=","==").replace(KEYWORD_DATE_COMPARE,'').split('&')
+                            for filtr_date in list_filtr_dates:
+                                if not eval(f'{val_date_word}{filtr_date}'):
+                                    flag_ost= False
+                                    break
+                        fl_easy_filtr = False
+
+                    elif filtr_word.startswith(SIGNS_FOR_NUMERIC_COMPARE):#NUMERIC
+                        clear_filtr_word_str = copy.copy(filtr_word)
+                        for sign in SIGNS_FOR_NUMERIC_COMPARE:
+                            if filtr_word.startswith(sign):
+                                clear_filtr_word_str = clear_filtr_word_str.replace(sign,'').strip()
+
+                                if F.is_numeric(clear_filtr_word_str) and F.is_numeric(val_word):
+                                    clear_filtr_word = F.valm(clear_filtr_word_str)
+                                    clear_val_word = F.valm(val_word)
+
+                                    fl_easy_filtr = False
+                                    if not eval(f'{clear_val_word}{sign}{clear_filtr_word}'):
+                                        flag_ost = False
+                                        break
+
+                    else:
+                        pass
+
+                    if fl_easy_filtr:
+                        filtr_word = filtr_word.lower()
+                        flag_ost = easy_filtr(filtr_word, val_word)#текстовый
+
                     if flag_ost == False:
                         break
                 if flag_ost:
@@ -12822,6 +12897,9 @@ def fill_filtr_c(self, tblf:QtWidgets.QTableWidget, tbl:QtWidgets.QTableWidget, 
             tblf.setStyleSheet(tbl.styleSheet())
             with QSignalBlocker(tbl.horizontalHeader()):
                 _load_tbl(tbl, tblf, hidden_scroll, editable=True)
+            sorter = getattr(tbl, '_priority_table_sort', None)
+            if sorter is not None and sorter.enabled:
+                sorter._update_header_arrows()
 
     if fl_auto_apply_filtr:
         apply_filtr_c(self,tblf,tbl)
