@@ -8,6 +8,7 @@ import requests
 import subprocess
 from collections import namedtuple, defaultdict, deque
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from itertools import count
 from contextlib import contextmanager
 import inspect
@@ -3969,13 +3970,17 @@ def install_sort_guard(tbl: QtWidgets.QTableWidget): # 03.04.2026
         def start_sort(*_):
             tbl.setProperty('_sorting_in_progress', True)
 
+        def start_header_sort(*_):
+            if tbl.isSortingEnabled():
+                start_sort()
+
         def stop_sort(*_):
             QtCore.QTimer.singleShot(
                 0,
                 lambda: tbl.setProperty('_sorting_in_progress', False)
             )
 
-        tbl.horizontalHeader().sortIndicatorChanged.connect(start_sort)
+        tbl.horizontalHeader().sortIndicatorChanged.connect(start_header_sort)
 
         model.layoutAboutToBeChanged.connect(start_sort)
         model.layoutChanged.connect(stop_sort)
@@ -3988,6 +3993,139 @@ def is_table_sorting(obj) -> bool:
     if not isinstance(obj, QtWidgets.QTableWidget):
         return False
     return bool(obj.property('_sorting_in_progress') or False)
+
+
+class PriorityTableSort(QtCore.QObject):
+    _date_pattern = re.compile(r'[^\w./:+-]*(\d{1,4}[-./]\d{1,2}[-./]\d{1,4}'
+                               r'(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?)?)[^\w./:+-]*')
+    _date_formats = ('%Y-%m-%d', '%d.%m.%Y', '%d-%m-%Y', '%Y/%m/%d', '%d/%m/%Y', '%y-%m-%d')
+    _number_pattern = re.compile(r'[+-]?(?:(?:\d{1,3}(?:[ \xa0\u202f]\d{3})+|\d+)(?:[.,]\d+)?|'
+                                 r'[.,]\d+)(?:[eE][+-]?\d+)?')
+    _number_spaces = str.maketrans('', '', ' \xa0\u202f')
+
+    def __init__(self, table: QtWidgets.QTableWidget):
+        super().__init__(table)
+        self.table = table
+        self.header = table.horizontalHeader()
+        self.criteria = {}
+        self.enabled = False
+        self._restore_column_selection = False
+        self.header.sectionClicked.connect(self._on_click)
+
+    @classmethod
+    def set_enabled(cls, table: QtWidgets.QTableWidget, enabled: bool):
+        sorter = getattr(table, '_priority_table_sort', None)
+        if sorter is None and not enabled:
+            return
+        if sorter is None:
+            sorter = table._priority_table_sort = cls(table)
+        table.setSortingEnabled(False)
+        if enabled and not sorter.enabled:
+            try:
+                sorter.header.sectionPressed.disconnect(table.selectColumn)
+            except TypeError:
+                pass
+            else:
+                sorter._restore_column_selection = True
+        if not enabled and sorter._restore_column_selection:
+            sorter.header.sectionPressed.connect(table.selectColumn)
+            sorter._restore_column_selection = False
+        sorter.enabled = enabled
+        if enabled:
+            sorter.header.setSectionsClickable(True)
+            sorter._sort()
+        else:
+            sorter.header.setSortIndicatorShown(False)
+
+    def _field_name(self, column):
+        item = self.table.horizontalHeaderItem(column)
+        if item is not None:
+            return item.data(Qt.UserRole) or item.text()
+
+    def _on_click(self, column):
+        if not self.enabled or is_table_updating(self.table):
+            return
+        name = self._field_name(column)
+        if name is None:
+            return
+        extend = bool(QApplication.keyboardModifiers() & Qt.ControlModifier)
+        current = self.criteria.get(name) if extend or name == next(iter(self.criteria), None) else None
+        if not extend:
+            self.criteria.clear()
+        self.criteria[name] = Qt.DescendingOrder if current == Qt.AscendingOrder else Qt.AscendingOrder
+        self._sort()
+
+    @classmethod
+    def _sort_key(cls, text):
+        text = text.strip()
+        if not text:
+            return 3, ''
+        match = cls._date_pattern.fullmatch(text)
+        if match:
+            value = match[1].replace('T', ' ')
+            try:
+                return 0, datetime.fromisoformat(value)
+            except ValueError:
+                time = value.partition(' ')[2]
+                time_format = ''
+                if time:
+                    time_format = ' %H:%M'
+                    if time.count(':') == 2:
+                        time_format += ':%S'
+                    if '.' in time:
+                        time_format += '.%f'
+                for date_format in cls._date_formats:
+                    try:
+                        return 0, datetime.strptime(value, date_format + time_format)
+                    except ValueError:
+                        continue
+        if cls._number_pattern.fullmatch(text):
+            try:
+                return 1, Decimal(text.translate(cls._number_spaces).replace(',', '.'))
+            except InvalidOperation:
+                pass
+        return 2, text.casefold()
+
+    def _sort(self):
+        table = self.table
+        columns = {self._field_name(column): column for column in range(table.columnCount())}
+        self.criteria = {name: order for name, order in self.criteria.items() if name in columns}
+        if not self.criteria:
+            self.header.setSortIndicatorShown(False)
+            return
+
+        rows = list(range(table.rowCount()))
+        for name, order in reversed(self.criteria.items()):
+            column = columns[name]
+            cache = {}
+            keys = []
+            for row in range(table.rowCount()):
+                item = table.item(row, column)
+                text = item.text() if item is not None else ''
+                if text not in cache:
+                    cache[text] = self._sort_key(text)
+                keys.append(cache[text])
+            rows.sort(key=keys.__getitem__, reverse=order == Qt.DescendingOrder)
+            if order == Qt.DescendingOrder:
+                rows.sort(key=lambda row: keys[row][0])
+
+        with block_signals_keep_state(table, self.header), updates_enabled_keep_state(table):
+            if any(row != index for index, row in enumerate(rows)):
+                rank_column = table.columnCount()
+                table.insertColumn(rank_column)
+                try:
+                    table.setColumnHidden(rank_column, True)
+                    for rank, row in enumerate(rows):
+                        item = QtWidgets.QTableWidgetItem()
+                        item.setData(Qt.DisplayRole, rank)
+                        table.setItem(row, rank_column, item)
+                    table.model().sort(rank_column, Qt.AscendingOrder)
+                finally:
+                    table.removeColumn(rank_column)
+            name, order = next(iter(self.criteria.items()))
+            self.header.setSortIndicator(columns[name], order)
+            self.header.setSortIndicatorShown(True)
+
 
 @dataclass
 class _TableRuntimeInfo:

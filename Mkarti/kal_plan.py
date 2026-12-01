@@ -259,7 +259,7 @@ def btn_config_fields(*args):
 
     template = [{'Корр.':EDIT_EMOJ,'Таблица':data.table_alias,'Поле':data.field_alias, '_system':data.is_system,
                  '_name_mes':data.name_mes,'Этап плана':data.table_mes,'_s_num':data.s_num,
-                 'Видимость':not data.is_hidden,'_idx':data.usr_idx,'Описание':data.description}
+                 'Видимость':not data.usr_hide,'_idx':data.usr_idx,'Описание':data.description}
                         for i,data in enumerate(dict_cnf) if (not data.sys_hide and data.enable)]
 
     rez_data_table, dict_prop = CQT.msgboxg_get_table(DTCLS.app_self,f'Настройка порядка и отображения',template,'Завершить',
@@ -313,8 +313,8 @@ def btn_config_fields(*args):
         f.usr_idx = idx
         f.usr_hide = hidden
 
-    DTCLS.FIELDS_DB_INFO.fix_indx()
-    DTCLS.FIELDS_DB_INFO.save_user_data()
+    if not DTCLS.FIELDS_DB_INFO.save_user_data():
+        CQT.msgbox('Не удалось сохранить порядок и видимость полей КПЛ')
     if fl_update_db:
         DTCLS.FIELDS_DB_INFO = CMS.Fields_db_info(DTCLS.CHECK_FIELD_RULES)
     update_list_fields(False)
@@ -3098,8 +3098,9 @@ def load_table_db(self, hook_prog_bar=None):
     list_user_data = [{k:row[k] for k in set_user_data_names if k in row}
                         for row in list_dict_from_db]
     # self.show()
+    CQT.PriorityTableSort.set_enabled(self.ui.tbl_kal_pl, False)
     CQT.fill_wtabl(list_dict_from_db, self.ui.tbl_kal_pl, auto_type=False, set_editeble_col_nomera=editeble_col_nomera,
-                   height_row=20, sortingEnabled=not self.ui.chk_kpl_groups.isChecked(), load_links=False,
+                   height_row=20, load_links=False,
                     parent_self=self, aliases_header=DTCLS.FIELDS_DB_INFO.get_aliases(),
                    styleSheet=CQT.MES_EDIT_CSS,dict_or_list_user_data=list_user_data,
                    floating_btn_mngr=
@@ -3147,8 +3148,8 @@ def load_table_db(self, hook_prog_bar=None):
             f = dict_fields[name]
             f.usr_idx = idx
 
-        DTCLS.FIELDS_DB_INFO.fix_indx()
-        DTCLS.FIELDS_DB_INFO.save_user_data()
+        if not DTCLS.FIELDS_DB_INFO.save_user_data():
+            CQT.msgbox('Не удалось сохранить порядок и видимость полей КПЛ')
         load_table_db(DTCLS.app_self)
 
     t.add_header_drdrop(fncDrdrop)
@@ -3161,6 +3162,7 @@ def load_table_db(self, hook_prog_bar=None):
 
 
     close_all_groups(self)
+    CQT.PriorityTableSort.set_enabled(self.ui.tbl_kal_pl, not self.ui.chk_kpl_groups.isChecked())
     hook_prog_bar.close()
     self.ui.tbl_kal_pl.setVisible(True)
 
@@ -6575,31 +6577,23 @@ def create_list_fields____(self):#TO DELETe
 
 
 def update_list_fields(fl_one_row=False):
-    DTCLS.FIELDS_DB_INFO.force_view = fl_one_row
-    dict_fields_o = DTCLS.FIELDS_DB_INFO.dict_fields
+    fields = DTCLS.FIELDS_DB_INFO
+    fields.force_view = fl_one_row
+    dict_fields_o = fields.dict_fields
+    dict_cnf = fields.load_user_data(f"poki_{CFG.Config.place.poki}_") or fields.load_user_data() or {}
+    fields.first_load = not dict_cnf
 
-    dict_cnf = DTCLS.FIELDS_DB_INFO.load_user_data(f"poki_{CFG.Config.place.poki}_")
-    if not dict_cnf:
-        dict_cnf =  DTCLS.FIELDS_DB_INFO.load_user_data()
+    for name, field in dict_fields_o.items():
+        data = dict_cnf.get(name)
+        if fields.first_load:
+            field.usr_hide = not field.base
+        else:
+            field.usr_hide = data is None or not data['hidden']
+        field.usr_idx = field.s_num if data is None else data['order']
 
-
-    if dict_cnf is None:
-        DTCLS.FIELDS_DB_INFO.first_load = True
-    else:
-        for f_cnf, data_cnf in dict_cnf.items():
-            if f_cnf in dict_fields_o:
-                dict_fields_o[f_cnf].usr_hide = not data_cnf['hidden']
-                dict_fields_o[f_cnf].usr_idx = data_cnf['order']
-        set_new_fields = set(dict_fields_o.keys()) - set(dict_cnf.keys())
-
-        if set_new_fields:
-            for field_o in dict_fields_o.values():
-                if field_o.name_mes in set_new_fields:
-                    field_o.usr_hide = True
-
-    dict_fields_o['plan.ТипГр'].sys_hide = not DTCLS.FIELDS_DB_INFO.use_groups
-    dict_fields_o['plan.Группа'].sys_hide = not DTCLS.FIELDS_DB_INFO.use_groups
-    DTCLS.FIELDS_DB_INFO.fix_indx()
+    dict_fields_o['plan.ТипГр'].sys_hide = not fields.use_groups
+    dict_fields_o['plan.Группа'].sys_hide = not fields.use_groups
+    fields.fix_indx()
 
 
 

@@ -893,6 +893,17 @@ class System_changes():
         F.delete_file_c(self.PFILE)
 
 
+def app_profile_settings():
+    if QtCore is None:
+        return None
+    app_name = os.path.splitext(F.name_of_executable_file_c() or '')[0]
+    config_dir = QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.GenericConfigLocation)
+    if not app_name or not config_dir:
+        return None
+    path = os.path.join(config_dir, 'MES', app_name, 'user_config.ini')
+    return QtCore.QSettings(path, QtCore.QSettings.IniFormat)
+
+
 class User_config(metaclass=SingletonMeta):  # noqa
     def __init__(self, common_config: ProjectConfig = None):
         self.common_config = common_config  # 18.07.25
@@ -1031,16 +1042,6 @@ class User_config(metaclass=SingletonMeta):  # noqa
     def set_not_dev(self):
         self.common_config.developers = self.common_config.developers.replace(F.user_name(), '')
 
-    def __profile_settings(self):
-        if QtCore is None:
-            return None
-        app_name = os.path.splitext(F.name_of_executable_file_c() or '')[0]
-        config_dir = QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.GenericConfigLocation)
-        if not app_name or not config_dir:
-            return None
-        path = os.path.join(config_dir, 'MEASURE', app_name, 'user_config.ini')
-        return QtCore.QSettings(path, QtCore.QSettings.IniFormat)
-
     @staticmethod
     def __write_profile_values(settings, values):
         for param, value in values.items():
@@ -1053,7 +1054,7 @@ class User_config(metaclass=SingletonMeta):  # noqa
         return True
 
     def __load_profile_values(self):
-        settings = self.__profile_settings()
+        settings = app_profile_settings()
         if settings is not None and settings.contains('profile_version'):
             return {param: settings.value(param, '', type=str) for param in self.__data_config_sample}
 
@@ -1105,7 +1106,7 @@ class User_config(metaclass=SingletonMeta):  # noqa
                 value = new_tbl[param]['Значение']
                 if value != self._data_config[param]['Значение']:
                     values[param] = value
-        settings = self.__profile_settings()
+        settings = app_profile_settings()
         if settings is None and values:
             data_config = copy.deepcopy(self.__data_config_sample)
             values = self.__load_profile_values() | values
