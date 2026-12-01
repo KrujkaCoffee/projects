@@ -8181,16 +8181,20 @@ def apply_app_font_size(size: int | None):
         return
     old_rule = getattr(app, '_mes_font_size_rule', '')
     rule = f'\nQWidget {{ font-size: {size}pt; }}\n' if size is not None else ''
-    if not old_rule and not rule:
-        return
     old_css = app.styleSheet()
     css = old_css.replace(old_rule, '', 1) if old_rule else old_css
     app._mes_font_size_rule = rule
-    if old_css != css + rule:
+    font_changed = old_css != css + rule
+    if font_changed:
         app.setStyleSheet(css + rule)
-        for widget in app.allWidgets():
-            if isinstance(widget, QtWidgets.QTableWidget) and getattr(widget, '_mes_profile_fill_table', False):
-                __apply_profile_table_minimum(widget)
+    for widget in app.allWidgets():
+        if not isinstance(widget, QtWidgets.QTableWidget):
+            continue
+        if font_changed and getattr(widget, '_mes_profile_fill_table', False):
+            __apply_profile_table_minimum(widget)
+        band = getattr(widget, '_mes_table_band', None)
+        if band is not None:
+            __fit_table_band_height(widget, *band)
 
 def load_css(self, add_menu: bool = True):
     try:
@@ -8713,7 +8717,37 @@ def sync_horizontal_scroll(tbl,tblf):
 
 
 
-def _load_tbl(tbl:QtWidgets.QTableWidget,tblf:QtWidgets.QTableWidget,hidden_scrol=False,count_rows=1):
+def __fit_table_band_height(tblf, row_height, count_rows, editable):
+    if not tblf.rowCount():
+        return
+    tblf.ensurePolished()
+    header = tblf.horizontalHeader()
+    header.ensurePolished()
+    header_height = 0
+    if not header.isHidden():
+        header_height = min(header.maximumHeight(), max(header.minimumHeight(), header.sizeHint().height()))
+
+    if editable:
+        editor = QtWidgets.QLineEdit(tblf.viewport())
+        editor.hide()
+        row_height = max(row_height, editor.sizeHint().height() + int(tblf.showGrid()))
+        editor.deleteLater()
+
+    height = header_height + 2 * tblf.frameWidth()
+    for row in range(min(count_rows, tblf.rowCount())):
+        if not tblf.isRowHidden(row):
+            tblf.setRowHeight(row, max(row_height, tblf.sizeHintForRow(row)))
+            height += tblf.rowHeight(row)
+
+    scrollbar = tblf.horizontalScrollBar()
+    scroll_policy = tblf.horizontalScrollBarPolicy()
+    if scroll_policy == Qt.ScrollBarAlwaysOn or (
+            scroll_policy == Qt.ScrollBarAsNeeded and scrollbar.maximum() > scrollbar.minimum()):
+        height += scrollbar.sizeHint().height()
+    tblf.setFixedHeight(height)
+
+
+def _load_tbl(tbl:QtWidgets.QTableWidget,tblf:QtWidgets.QTableWidget,hidden_scrol=False,count_rows=1,*,editable=False):
     h_tbl = tbl.horizontalHeader()
     #print(f"_load_tbl START: {h_tbl.receivers(h_tbl.sectionResized)}")
     QtWidgets.QApplication.processEvents()
@@ -8772,8 +8806,8 @@ def _load_tbl(tbl:QtWidgets.QTableWidget,tblf:QtWidgets.QTableWidget,hidden_scro
 
 
     tblf.verticalHeader().setSectionResizeMode(QtWidgets.QHeaderView.Fixed)
-    tblf.setRowHeight(0, non_zero_height)
-    tblf.setFixedHeight(non_zero_height * count_rows + tblf.horizontalHeader().height() + 1)
+    tblf._mes_table_band = (non_zero_height, count_rows, editable)
+    __fit_table_band_height(tblf, *tblf._mes_table_band)
     sync_vheader_width(tblf,tbl)
 
 # ---------------------------------------------------------------------------
@@ -9814,7 +9848,7 @@ class Dialog_tbl(QtWidgets.QDialog):  # диалоговое окно
             hat_c = {tbl.horizontalHeaderItem(col).text(): "" for col in range(tbl.columnCount())}
             fill_wtabl([hat_c], tblf, height_row=25, auto_type=False,
                        set_editeble_col_nomera={_ for _ in range(tbl.columnCount())})
-            _load_tbl(tbl, tblf, True)
+            _load_tbl(tbl, tblf, True, editable=True)
             tblf.setToolTip(
                 FILTR_TOOLTIP)
             if func_oform_filtr:
@@ -12724,13 +12758,11 @@ def fill_filtr_c(self, tblf:QtWidgets.QTableWidget, tbl:QtWidgets.QTableWidget, 
 
 
         tblf.horizontalHeader().setVisible(show_header)
-        if not show_header:
-            tblf.setFixedHeight(tblf.rowHeight(0)+4)
 
         with QSignalBlocker(tblf.horizontalHeader()):
             tblf.setStyleSheet(tbl.styleSheet())
             with QSignalBlocker(tbl.horizontalHeader()):
-                _load_tbl(tbl, tblf, hidden_scroll)
+                _load_tbl(tbl, tblf, hidden_scroll, editable=True)
 
     if fl_auto_apply_filtr:
         apply_filtr_c(self,tblf,tbl)
