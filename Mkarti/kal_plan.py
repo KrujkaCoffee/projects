@@ -1186,6 +1186,31 @@ def fill_oup_fields_from_znpr(self: mywindow, num_kpl):
          ) WHERE "НомПл" = {int(num_kpl)}""", list_of_lists_c=[list_data])
 
 
+def prepare_linked_kpl(self, pnom, values):
+    order_id = str(values.get('пл_оуп.Пномер_ЗП') or '')
+    nomen_ref = str(values.get('пл_оуп.Номенклатура_ЕРП_ref') or '')
+    empty_ref = '00000000-0000-0000-0000-000000000000'
+
+    if not self.place.auto_change_state_kplan or not order_id.isdecimal():
+        return []
+    if not F.is_unique_identifier(nomen_ref) or nomen_ref == empty_ref:
+        return []
+
+    return CSQ.custom_request_c(self.db_kplan, """
+        UPDATE plan SET "Статус" = 2
+        WHERE "Пномер" = ? AND poki = ? AND "Статус" = 1
+          AND EXISTS (
+              SELECT 1 FROM пл_оуп o
+              JOIN знпр z ON z.s_num = o."Пномер_ЗП"
+              WHERE o."НомПл" = plan."Пномер" AND z.s_num = ? AND z.s_num > 0
+                AND length(trim(z."Ref_Key_py")) = 36 AND z."Ref_Key_py" != ?
+                AND o."Номенклатура_ЕРП_ref" = ?
+          )
+        RETURNING "Статус"
+    """, list_of_lists_c=[[pnom, self.place.poki, int(order_id), empty_ref, nomen_ref]],
+        rez_dict=True, one=True)
+
+
 def post_edit_handling(delta_dict:dict, old_val_dict:dict, new_val_dict:dict,pnom:int):
     podr = DTCLS.current_podr_for_edit
     if podr is None:
@@ -1601,8 +1626,9 @@ def btn_pl_ok_add_poz_click(self, *args):
                 delta_dict[key] = new_val_dict[key]
                 obj_jur.add_note(pnom, key, new_val_dict[key], 'tbl_kal_pl')
 
-        if not delta_dict:
+        if not delta_dict and podr != 'пл_оуп':
             return False, None
+
 
         if podr == 'plan':
             if 'plan.Направление_деятельности' in delta_dict:
@@ -1638,6 +1664,20 @@ def btn_pl_ok_add_poz_click(self, *args):
             rez = CSQ.custom_request_c(self.db_kplan, f"""UPDATE {tbl_o.name} SET ({','.join(list_fields)}) =
              ({'?,'.join(['' for _ in list_fields]) + '?'}) WHERE {prim_key} = {tmp_pnom};""", list_of_lists_c=list_vals)
             print(f'{rez}: updated- {tbl_o.name}')
+            if rez is None or rez is False:
+                CQT.msgbox(f'Ошибка сохранения {tbl_o.name}')
+                return False, None
+        link_fields = {'пл_оуп.Пномер_ЗП', 'пл_оуп.Номенклатура_ЕРП_ref'}
+        if podr == 'пл_оуп' and (not delta_dict or link_fields.intersection(delta_dict)):
+            changed = prepare_linked_kpl(self, pnom, new_val_dict)
+            if changed is None or changed is False:
+                CQT.msgbox('Не удалось обновить статус КПЛ')
+                return False, None
+            if changed:
+                delta_dict['plan.Статус'] = changed['Статус']
+                obj_jur.add_note(pnom, 'plan.Статус', 2, 'tbl_kal_pl')
+        if not delta_dict:
+            return False, None
         fill_changes_into_user_tbl(delta_dict, pnom)
 
         post_edit_handling(delta_dict,old_val_dict,new_val_dict,pnom)
@@ -6847,7 +6887,7 @@ def select_py(lblself:CQT.InteractiveLabelInstance, self: mywindow, row, col, *a
     for row in t.rows():
         name = row.value('_Name')
         #add
-        if name == 'пл_оуп.Номенклатура_ЕРП':
+        if name in ('пл_оуп.Номенклатура_ЕРП', 'пл_оуп.Номенклатура_ЕРП_ref'):
             row.set_value('Значение','')
         if name == 'пл_оуп.Количество':
             row.set_value('Значение','')

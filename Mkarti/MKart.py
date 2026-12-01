@@ -2061,7 +2061,7 @@ class mywindow(QtWidgets.QMainWindow):
 
                 widg._set_buttons_visible(False)
 
-                row.set_data('attached_doc', widg,num=2)
+                row.set_data('attached_doc', widg,num_user_data=2)
 
 
         def fnc_check_select(btn: QtWidgets.QPushButton, dialog: CQT.Dialog_tbl, tbl: QtWidgets.QTableWidget):
