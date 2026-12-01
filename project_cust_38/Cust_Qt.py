@@ -4006,49 +4006,103 @@ class PriorityTableSort(QtCore.QObject):
     def __init__(self, table: QtWidgets.QTableWidget):
         super().__init__(table)
         self.table = table
-        self.header = table.horizontalHeader()
         self.criteria = {}
         self.enabled = False
-        self._restore_column_selection = False
-        self.header.sectionClicked.connect(self._on_click)
+        self._headers = {}
+        self._restore_column_selection = set()
+        self._ctrl_mouse_header = None
+        self._bind_table(table)
 
     @classmethod
-    def set_enabled(cls, table: QtWidgets.QTableWidget, enabled: bool):
+    def set_enabled(cls, table: QtWidgets.QTableWidget, enabled: bool,
+                    filter_table: QtWidgets.QTableWidget | None = None):
         sorter = getattr(table, '_priority_table_sort', None)
         if sorter is None and not enabled:
             return
         if sorter is None:
             sorter = table._priority_table_sort = cls(table)
         table.setSortingEnabled(False)
-        if enabled and not sorter.enabled:
+        if filter_table is not None:
+            sorter._bind_table(filter_table)
+        if sorter.enabled != enabled:
+            sorter.enabled = enabled
+            sorter._ctrl_mouse_header = None
+            for header in sorter._headers:
+                sorter._toggle_header(header)
+        if enabled:
+            sorter._sort()
+
+    def _bind_table(self, table):
+        header = table.horizontalHeader()
+        if header not in self._headers:
+            self._headers[header] = table
+            header.viewport().installEventFilter(self)
+            header.sectionClicked.connect(self._on_click)
+            if self.enabled:
+                self._toggle_header(header)
+
+    def _toggle_header(self, header):
+        table = self._headers[header]
+        if self.enabled:
+            header.setSectionsClickable(True)
             try:
-                sorter.header.sectionPressed.disconnect(table.selectColumn)
+                header.sectionPressed.disconnect(table.selectColumn)
             except TypeError:
                 pass
             else:
-                sorter._restore_column_selection = True
-        if not enabled and sorter._restore_column_selection:
-            sorter.header.sectionPressed.connect(table.selectColumn)
-            sorter._restore_column_selection = False
-        sorter.enabled = enabled
-        if enabled:
-            sorter.header.setSectionsClickable(True)
-            sorter._sort()
+                self._restore_column_selection.add(header)
         else:
-            sorter.header.setSortIndicatorShown(False)
+            if header in self._restore_column_selection:
+                header.sectionPressed.connect(table.selectColumn)
+                self._restore_column_selection.remove(header)
+            header.setSortIndicatorShown(False)
 
-    def _field_name(self, column):
-        item = self.table.horizontalHeaderItem(column)
+    @staticmethod
+    def _field_name(table, column):
+        item = table.horizontalHeaderItem(column)
         if item is not None:
             return item.data(Qt.UserRole) or item.text()
 
+    def eventFilter(self, viewport, event):
+        if not self.enabled:
+            return False
+        header = viewport.parentWidget()
+        event_type = event.type()
+        if event_type in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):
+            self._ctrl_mouse_header = (
+                header if event.button() == Qt.LeftButton and event.modifiers() & Qt.ControlModifier else None
+            )
+        elif event_type == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
+            if event.modifiers() & Qt.ControlModifier:
+                self._ctrl_mouse_header = header
+        elif event_type == QEvent.ToolTip:
+            table = self._headers[header]
+            column = header.logicalIndexAt(event.pos())
+            item = table.horizontalHeaderItem(column) if column >= 0 else None
+            if item is not None:
+                tips = [item.toolTip()] if item.toolTip() else []
+                tips.append('Ctrl+клик добавляет столбец в сортировку')
+                columns = {self._field_name(self.table, i): i for i in range(self.table.columnCount())}
+                for priority, (name, order) in enumerate(self.criteria.items(), 1):
+                    if name in columns:
+                        title = ' '.join(self.table.horizontalHeaderItem(columns[name]).text().split())
+                        arrow = '↑' if order == Qt.AscendingOrder else '↓'
+                        tips.append(f'{priority}. {title} {arrow}')
+                rect = QtCore.QRect(header.sectionViewportPosition(column), 0,
+                                    header.sectionSize(column), viewport.height())
+                QtWidgets.QToolTip.showText(event.globalPos(), '\n'.join(tips), viewport, rect)
+                return True
+        return False
+
     def _on_click(self, column):
+        header = self.sender()
+        extend = header is self._ctrl_mouse_header
+        self._ctrl_mouse_header = None
         if not self.enabled or is_table_updating(self.table):
             return
-        name = self._field_name(column)
+        name = self._field_name(self._headers[header], column)
         if name is None:
             return
-        extend = bool(QApplication.keyboardModifiers() & Qt.ControlModifier)
         current = self.criteria.get(name) if extend or name == next(iter(self.criteria), None) else None
         if not extend:
             self.criteria.clear()
@@ -4088,10 +4142,11 @@ class PriorityTableSort(QtCore.QObject):
 
     def _sort(self):
         table = self.table
-        columns = {self._field_name(column): column for column in range(table.columnCount())}
+        columns = {self._field_name(table, column): column for column in range(table.columnCount())}
         self.criteria = {name: order for name, order in self.criteria.items() if name in columns}
         if not self.criteria:
-            self.header.setSortIndicatorShown(False)
+            for header in self._headers:
+                header.setSortIndicatorShown(False)
             return
 
         rows = list(range(table.rowCount()))
@@ -4109,7 +4164,7 @@ class PriorityTableSort(QtCore.QObject):
             if order == Qt.DescendingOrder:
                 rows.sort(key=lambda row: keys[row][0])
 
-        with block_signals_keep_state(table, self.header), updates_enabled_keep_state(table):
+        with block_signals_keep_state(table, *self._headers), updates_enabled_keep_state(table):
             if any(row != index for index, row in enumerate(rows)):
                 rank_column = table.columnCount()
                 table.insertColumn(rank_column)
@@ -4123,8 +4178,12 @@ class PriorityTableSort(QtCore.QObject):
                 finally:
                     table.removeColumn(rank_column)
             name, order = next(iter(self.criteria.items()))
-            self.header.setSortIndicator(columns[name], order)
-            self.header.setSortIndicatorShown(True)
+            for header, source in self._headers.items():
+                column = columns[name] if source is table else next(
+                    (i for i in range(source.columnCount()) if self._field_name(source, i) == name), None)
+                if column is not None:
+                    header.setSortIndicator(column, order)
+                header.setSortIndicatorShown(column is not None)
 
 
 @dataclass

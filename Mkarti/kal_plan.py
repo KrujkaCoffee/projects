@@ -3162,7 +3162,8 @@ def load_table_db(self, hook_prog_bar=None):
 
 
     close_all_groups(self)
-    CQT.PriorityTableSort.set_enabled(self.ui.tbl_kal_pl, not self.ui.chk_kpl_groups.isChecked())
+    CQT.PriorityTableSort.set_enabled(self.ui.tbl_kal_pl, not self.ui.chk_kpl_groups.isChecked(),
+                                      filter_table=self.ui.tbl_filtr_kal_pl)
     hook_prog_bar.close()
     self.ui.tbl_kal_pl.setVisible(True)
 
