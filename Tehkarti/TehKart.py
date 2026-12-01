@@ -42,7 +42,7 @@ import correctirovka as CORR
 import ko_izv_izm as II
 import k_plan_top as KPT
 import tk_bulk as TKB
-
+from project_cust_38.Cust_dict_packs import Packs as DPACKS, DictForNaryad as _DictForNaryad
 '''
 ТК 
 0 Название техкарты , 1-отметка о прикреплении ... , 2- номер ТК, 3-сводный код, 4-, 5-Дата, 6-ФИО разработал , 7- примечание  .... 
@@ -577,6 +577,16 @@ class mywindow(QtWidgets.QMainWindow):
                             F.valm(self.DICT_OPERS[oper]['Tpz']),
                             self.DICT_OPERS[oper]['Vars']])
         self.spis_op = spis_op
+        self.DICT_DOLGN_ETAP = F.deploy_dict_c(CSQ.custom_request_c(CFG.Config.project.db_naryad, f"""
+            SELECT * FROM dolgn_etap""", rez_dict=True), "Должность")
+        DPACKS.DATA_NARYAD_PACK = _DictForNaryad(
+            self.DICT_DOLGN_ETAP,
+            self.DICT_OPERS,
+            self.DICT_EMPLOEE_FULL,
+            CMS.prepare_dolg_etap_for_calc_pozition_fact_kpl()
+        )
+
+
         self.app_icons()
         self.obnov_dse()
 
