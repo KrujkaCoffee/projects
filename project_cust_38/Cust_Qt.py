@@ -3,7 +3,7 @@ import copy
 import enum
 import pathlib
 import typing
-
+import  json
 import requests
 import subprocess
 from collections import namedtuple, defaultdict, deque
@@ -634,6 +634,89 @@ class ColorPickReturn(enum.IntEnum):
     hex = 2     # '#ff9df2'
     q_color = 3 # QColor
 
+
+class TblFieldOrderMngr:
+    def __init__(self, tbl: QtWidgets.QTableWidget):
+        """
+        управление кешированием порядка колонок с фильтром и динамическим наполнением таблицы разными заголовками,
+            при подключении через TableContext
+        """
+        self.tbl:QtWidgets.QTableWidget = tbl
+        self.path_file = f'{qt_tmp_dir(end_sep=True)}{self.tbl.objectName()}_column_orders_'
+        marker_prop =tbl.property('_column_widths_name')
+        self.marker_id = '' if marker_prop is None else marker_prop
+
+    def _gather_order_fields(self):
+        debounce_qt(
+            self,
+            self.tbl.objectName(),
+            partial(self._save_cache_file,
+
+                    self.tbl.horizontalHeader().saveState()),
+            500,
+        )
+
+    def save_order_fields(self,):
+        self._gather_order_fields()
+        pass
+
+    def _save_cache_file(self,  order_data):
+        putf = self.path_file + self.marker_id + ".pickle"
+        try:
+            F.delete_file_c(putf)
+        except:
+            pass
+
+        F.save_file_pickle(putf, order_data)
+        print(f'{F.now()} save_order_fields записано {putf} {self.marker_id} | {str(order_data)[:20]}...')
+
+    def load_order_fields(self):
+        putf = self.path_file + self.marker_id + ".pickle"
+        if not F.existence_file_c(putf):
+            return
+        wet_data = F.load_file_pickle(putf)
+        if wet_data and isinstance(wet_data,QtCore.QByteArray):
+            self._apply_order(wet_data)
+
+    def _apply_order(self,order_state:QtCore.QByteArray):
+        #self.tbl.horizontalHeader().restoreState(order_state)
+        self.sync_visual_order_headers(self.tbl, order_state)
+
+    @staticmethod
+    def sync_visual_order_headers(tbl: QTableWidget, state: QByteArray) -> None:
+        """Копирует визуальный порядок столбцов src -> dst через moveSection.
+        Ширины, флаги (sectionsMovable/dragEnabled) и содержимое dst не трогает.
+        Идемпотентна: если порядок уже совпадает — ничего не делает.
+        """
+
+        def visual_order_from_state(state: QByteArray, column_count: int) -> list:
+            model = QtGui.QStandardItemModel()
+            model.setColumnCount(column_count)
+            scratch = QHeaderView(Qt.Horizontal)
+            scratch.setModel(model)
+            scratch.restoreState(state)
+            order = [scratch.logicalIndex(v) for v in range(column_count)]
+            scratch.deleteLater()
+            model.deleteLater()
+            return order
+
+        order = visual_order_from_state(state, tbl.columnCount())
+
+        n = tbl.columnCount()
+        if len(order) != n:
+            return
+        h = tbl.horizontalHeader()
+        h.blockSignals(True)
+        try:
+            for v in range(n):
+                logical = order[v]
+                if h.logicalIndex(v) == logical:
+                    continue
+                cur = next(i for i in range(n) if h.logicalIndex(i) == logical)
+                h.moveSection(cur, v)
+        finally:
+            h.blockSignals(False)
+        tbl.viewport().update()
 
 def color_dialog_c(
         parent=None,
@@ -1659,7 +1742,23 @@ class TableContext:
         self.v_header: TableHeader = TableHeader(self, QtCore.Qt.Vertical)
         self._selected_column:int = self.tbl.currentColumn()
         self._selected_row:int = self.tbl.currentRow()
+
+        self.my_tbl_filtr: QtWidgets.QTableWidget | None = None
         self._load()
+
+    def _load_filter_tbl(self,tbl_f:QtWidgets.QTableWidget|None=None)->bool:
+
+        if self.my_tbl_filtr is None:
+            if tbl_f is not None:
+                self.my_tbl_filtr = tbl_f
+                return True
+            tbl_filtr_str = getCustData(self.tbl,modifier='filtr')
+            if tbl_filtr_str is not None:
+                self.my_tbl_filtr = restore_widget_by_path(tbl_filtr_str)
+                return  True
+            return False
+        else:
+            return True
 
     def __repr__(self):
         if not self.tbl:
@@ -1950,7 +2049,7 @@ class TableContext:
         for row in self.rows():
             row.set_color_background(r, g, b, a,col_name)
 
-    def set_font_format(self, col_name, size: int = 0, bold: bool = False,underline: bool = False,italic: bool = False,):
+    def set_font_format(self, col_name, size: int = None, bold: bool = None,underline: bool = None,italic: bool = None,):
         for row in self.rows():
             row.set_font_format(size =size,bold=bold,underline=underline,italic=italic,col_name=col_name)
 
@@ -1994,6 +2093,11 @@ class TableContext:
         self._row_count:int = self.tbl.rowCount()
         self._previous_row:int|None = None
         self._previous_column:int|None = None
+        self._load_filter_tbl()
+
+
+
+
 
     @property
     def count(self)->int:
@@ -2012,6 +2116,53 @@ class TableContext:
     def set_editable(self,name:str,val:bool=True):
         for row in self.rows():
             row.set_editable(name,val)
+
+    def _on_section_moved(self,*args):
+        if self._destroyed:
+            return
+        mngr = TblFieldOrderMngr(self.tbl)
+        mngr.save_order_fields()
+        mngr.sync_visual_order_headers(self.my_tbl_filtr,self.tbl.horizontalHeader().saveState())
+
+
+    def set_fields_movable(self,enable:bool=True,func_section_moved=None,tbl_f:QtWidgets.QTableWidget|None = None):
+        """
+        tbl_f: передать для использования до fill_filtr_c иначе, можно не передавать
+        """
+
+        if not self._load_filter_tbl(tbl_f):
+            print("set_fields_movable err: Не удалось загрузить my_tbl_filtr")
+            return
+        def _on_section_moved_wrap(*args):
+            if func_section_moved is not None:
+                func_section_moved(self,*args)
+            self._on_section_moved(*args)
+
+
+            self.my_tbl_filtr.setSortingEnabled(False)
+
+        self.my_tbl_filtr.horizontalHeader().setDragEnabled(False)
+        self.my_tbl_filtr.horizontalHeader().setSectionsMovable(False)
+        self.my_tbl_filtr.setSortingEnabled(False)
+        header = self.tbl.horizontalHeader()
+        header.setSectionsMovable(enable)  # разрешить перемещение
+        header.setDragEnabled(enable)  # тащить мышью
+        header.sectionMoved.connect(_on_section_moved_wrap)
+
+    def connect_cell_edit(self,fnc_bool,add_data=None,fnc_replace_edit_data=None):
+
+        """
+        :param fnc_bool: def fnc_edit(t:CQT.TableContext,row_o:CQT.TableRow,name_field:str,new_val:str,old_val:str,addit_data,*args)->bool:
+        """
+
+        def fnc_bool_wrap(tbl, item:QtWidgets.QTableWidgetItem, add_data, old):
+            row_o = self.get_row(item.row())
+            name_field = self.name_by_idx(item.column())
+            new_val = row_o.value(name_field)
+            return fnc_bool(self,row_o,name_field,new_val,old,add_data)
+
+
+        connect_cell_edit(self.tbl, fnc_bool_wrap, add_data=add_data,check_old_val=True,fnc_replace_edit_data=fnc_replace_edit_data)
 
     def hide_if_not_dev(self,CFG:bool|Any,forced_text:bool=False):
         is_dev = None
@@ -2348,6 +2499,7 @@ class TableContext:
             on_double_click=None,
             on_context_menu=None,
             parent_self=None,
+            oform_ui=False,
     ):
         """
 
@@ -2379,7 +2531,10 @@ class TableContext:
             "on_context": on_context_menu,
             'parent_self':parent_self
         }
-
+        if oform_ui:
+            if on_double_click is not None:
+                self.set_color_font(*(0, 0, 153), col_name=column_name)
+                self.set_font_format(column_name, underline=True)
     # ----------------------------------------------------------
     # event filter header
     # ----------------------------------------------------------
@@ -2869,6 +3024,9 @@ class TableRow:
     def no_selection(self)->bool:
         return self.i == -1
 
+    def to_dict(self,aliases=False)->dict:
+       return self.get_dict_vals(aliases=aliases)
+
     def get_dict_vals(self,aliases=True)->dict:
         if not aliases:
             return {k: self.value(k) for k in self.nf.keys()}
@@ -2902,6 +3060,16 @@ class TableRow:
     def is_hidden(self)->bool:
         return self.tbl.isRowHidden(self.i)
 
+    def add_check_box(self,name_field:str, val=False, conn_func_checked_row_col='',  text:str= '', addit_data=None, enabled=True,
+                  trisate=False,
+                  **kwargs):
+        add_check_box(self.tbl,self.i,self.nf[name_field],trisate=trisate,val=val,
+                      conn_func_checked_row_col=conn_func_checked_row_col,
+                      self_obj=addit_data,
+                      enabled=enabled,
+                      text=text,
+                      )
+
     def set_color_background(self,r:int,g:int,b:int,a:int=255,col_name=None):
         if col_name is None:
             for k, j in self.nf.items():
@@ -2909,18 +3077,20 @@ class TableRow:
         else:
             set_color_wtab_c(self.tbl, self.i, self.nf[col_name], r, g, b, a)
 
-    def set_font_format(self, size: int = 0, bold: bool = False,underline: bool = False,italic: bool = False,col_name=None):
+    def set_font_format(self, size: int = None, bold: bool = None,underline: bool = None,italic: bool = None,col_name=None):
         if col_name is None:
             with QSignalBlocker(self.tbl):
                 for k, j in self.nf.items():
                     item = self.item(k)
                     font = item.font()
-                    if size:
+                    if size is not None and size:
                         font.setPointSize(int(size))
-
-                    font.setBold(bold)
-                    font.setUnderline(underline)
-                    font.setItalic(italic)
+                    if bold is not None:
+                        font.setBold(bold)
+                    if underline is not None:
+                        font.setUnderline(underline)
+                    if italic is not None:
+                        font.setItalic(italic)
                     item.setFont(font)
             self.tbl.setItemDelegate(FontDelegate(self.tbl))
         else:
@@ -4539,15 +4709,17 @@ def font_size(obj, kol: int, size: int):
         obj.item(i, kol).setFont(font)
     obj.setItemDelegate(FontDelegate(obj))
 
-def font_cell_size_format(obj, i: int, j: int, size: int = 0, bold: bool = False,underline: bool = False,italic: bool = False):
+def font_cell_size_format(obj, i: int, j: int, size: int = None, bold: bool = None,underline: bool = None,italic: bool = None):
 
     font = obj.item(i, j).font()
-    if size:
+    if size is not None and size:
         font.setPointSize(int(size))
-
-    font.setBold(bold)
-    font.setUnderline(underline)
-    font.setItalic(italic)
+    if bold is not None:
+        font.setBold(bold)
+    if underline is not None:
+        font.setUnderline(underline)
+    if italic is not None:
+        font.setItalic(italic)
     obj.item(i, j).setFont(font)
 
     #obj.setItemDelegate(FontDelegate(obj)) 23.03.2026 ломает цвет фона
@@ -4629,7 +4801,8 @@ def get_all_cust_properties(tbl:QtWidgets.QTableWidget|QtWidgets.QTableWidgetIte
         props[name] = obj.property(name)
     return props
 
-def getCustData(obj:QtWidgets.QTableWidget|QtWidgets.QTableWidgetItem, row: int = None, column: int = None,modifier=100):
+def getCustData(obj:QtWidgets.QTableWidget|QtWidgets.QTableWidgetItem, row: int = None, column: int = None,
+                modifier:int|str=100):
     """
     Возвращает данные из Qt.UserRole.
     - Если obj — QTableWidgetItem, читает из него.
@@ -4637,10 +4810,11 @@ def getCustData(obj:QtWidgets.QTableWidget|QtWidgets.QTableWidgetItem, row: int 
     - Если obj — verticalHeaderItem или horizontalHeaderItem, читает из него.
     """
     # если это сам item
-    role = Qt.UserRole
-    if modifier:
-        role = Qt.UserRole + modifier
+
     if isinstance(obj, QTableWidgetItem):
+        role = Qt.UserRole
+        if modifier:
+            role = Qt.UserRole + modifier
         return obj.data(role )
 
     # если это таблица
@@ -4839,14 +5013,15 @@ def is_table_updating(tbl: QtWidgets.QTableWidget|QtWidgets.QHeaderView) -> bool
         return False
     return table_runtime_depth(tbl) > 0 or bool(tbl.property('_updating_table') or False)
 
-def setCustData(item:QTableWidgetItem|QTableWidget,data,replace_text=True,modifier=100):
-    role= Qt.UserRole
-    if modifier:
-        role = Qt.UserRole + modifier
+def setCustData(item:QTableWidgetItem|QTableWidget,data,replace_text=True,modifier:int|str=100):
+
     if isinstance(item, QTableWidget):
         item.setProperty(f'_custData_{modifier}', data)
 
     if isinstance(item, QTableWidgetItem):
+        role = Qt.UserRole
+        if modifier:
+            role = Qt.UserRole + modifier
         item.setData(role, data)
         basic_types = (int, float, str, bool, bytes, tuple, list, dict, set)
         if isinstance(data, basic_types):
@@ -4983,9 +5158,9 @@ def set_font_color_wtab_c(obj, i, j, r='', g='', b='',a = 255):
             a = int(a)
             obj.item(i, j).setForeground(QtGui.QColor(r, g, b,a))
 
-def set_color_row_wtab_c(obj, i, r, g, b):
+def set_color_row_wtab_c(obj, i, r, g, b,a=255):
     for j in range(obj.columnCount()):
-        obj.item(i, j).setBackground(QtGui.QColor(r, g, b))
+        obj.item(i, j).setBackground(QtGui.QColor(r, g, b,a))
 
 def highlight_tree_values_c(obj, kol, text, korr=0):
     flag_naid = False
@@ -7139,6 +7314,12 @@ def fill_wtabl(dict_or_list, object, set_editeble_col_nomera={}, ogr_maxshir_kol
                     item.setData(QtCore.Qt.UserRole, name_head)
                     object_tbl.setVerticalHeaderItem(i_head, item)
 
+            #==========================хешируем имена заголовков для уникализации таблицы по содержимому для восстановления ширин и порядка
+            headers_hash = F.hash_data({'headers': get_headers(object_tbl,aliases_header)})
+            set_title_for_resize_event(object_tbl, headers_hash)
+            # ============================================================================================
+
+
             for i in range(start_fill, len(list_of_data)):
                 for j in range(len(list_of_data[i])):
                     cellinfo = QtWidgets.QTableWidgetItem()
@@ -7325,9 +7506,13 @@ def fill_wtabl(dict_or_list, object, set_editeble_col_nomera={}, ogr_maxshir_kol
         have_saved_sizes = load_column_widths(tbl=object_tbl, tmp_dir=qt_tmp_dir()) #25.06.2026
         if not have_saved_sizes:
             object_tbl.resizeColumnsToContents()# 25.06.2026
+    object_tbl.objectName()
 
     if save_column_sort_hh and tbl_object_name:#16.07.25
         FillHorizontalHeaderSort(object_tbl)
+
+    mngr_order = TblFieldOrderMngr(object_tbl)
+    mngr_order.load_order_fields()
 
 
     if fncContextMenu is not None:
@@ -8361,6 +8546,8 @@ def sync_horizontal_scroll(tbl,tblf):
         partial(mod_scroll, tbl, tblf))
     tblf.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
 
+
+
 def _load_tbl(tbl:QtWidgets.QTableWidget,tblf:QtWidgets.QTableWidget,hidden_scrol=False,count_rows=1):
     h_tbl = tbl.horizontalHeader()
     #print(f"_load_tbl START: {h_tbl.receivers(h_tbl.sectionResized)}")
@@ -8404,8 +8591,15 @@ def _load_tbl(tbl:QtWidgets.QTableWidget,tblf:QtWidgets.QTableWidget,hidden_scro
         def sync_columns(tblf, logicalIndex, oldSize, newSize):
             tblf.setColumnWidth(logicalIndex, newSize)
 
+
+
         tblf._resize_conn = partial(sync_columns, tblf)
-        tbl.horizontalHeader().sectionResized.connect(tblf._resize_conn)
+        tbl.horizontalHeader().sectionResized.connect(tblf._resize_conn)#изменения ширины столбца в фильтр
+
+        setCustData(tbl,dumps_widget_path(tblf),modifier='filtr')#для подключения в TableContext
+
+        TblFieldOrderMngr.sync_visual_order_headers(tblf, tbl.horizontalHeader().saveState())#чтобы это увидел рендер  только порядок
+
         tblf.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.Fixed)
         sync_v_scrollbar_policy(tblf,tbl)
         
@@ -8416,6 +8610,130 @@ def _load_tbl(tbl:QtWidgets.QTableWidget,tblf:QtWidgets.QTableWidget,hidden_scro
     tblf.setRowHeight(0, non_zero_height)
     tblf.setFixedHeight(non_zero_height * count_rows + tblf.horizontalHeader().height() + 1)
     sync_vheader_width(tblf,tbl)
+
+# ---------------------------------------------------------------------------
+# Дамп
+# ---------------------------------------------------------------------------
+
+def dump_widget_path(target: QObject) -> list[dict[str, Any]]:
+    """
+    Построить сериализуемый путь от top-level предка до `target`.
+
+    Каждый уровень — словарь:
+        {
+            "class": str,   # metaObject().className()
+            "name":  str,   # objectName() (может быть "")
+            "index": int,   # позиция среди соседей с тем же (class, name)
+        }
+
+    Индекс считается среди детей того же родителя, совпадающих по
+    *и по классу, и по objectName*. Именно этот же фильтр применяется
+    при восстановлении, поэтому индексы согласованы.
+
+    Первый элемент — top-level виджет (`parent() is None`),
+    последний — сам `target`.
+    """
+    # 1) поднимаемся от target к корню, запоминая объекты
+    chain: list[QObject] = []
+    node: QObject | None = target
+    while node is not None:
+        chain.append(node)
+        node = node.parent()
+    chain.reverse()
+
+    # 2) для каждого уровня фиксируем (class, name, index)
+    path: list[dict[str, Any]] = []
+    for node in chain:
+        parent = node.parent()
+        class_name = node.metaObject().className()
+        name = node.objectName()
+
+        if parent is None:
+            index = 0
+        else:
+            same_kind = [
+                child for child in parent.children()
+                if child.metaObject().className() == class_name
+                and child.objectName() == name
+            ]
+            index = same_kind.index(node)
+
+        path.append({"class": class_name, "name": name, "index": index})
+
+    return path
+
+
+def dumps_widget_path(target: QObject, **json_kwargs: Any) -> str:
+    """То же, что dump_widget_path, но сразу JSON-строка (удобно класть в файл/QSettings)."""
+    json_kwargs.setdefault("ensure_ascii", False)
+    return json.dumps(dump_widget_path(target), **json_kwargs)
+
+
+# ---------------------------------------------------------------------------
+# Восстановление
+# ---------------------------------------------------------------------------
+
+def restore_widget_by_path(
+    path: list[dict[str, Any]] | str,
+    root: QObject | None = None,
+) -> QObject | None:
+    """
+    Найти виджет по пути, построенному dump_widget_path / dumps_widget_path.
+
+    `root` — виджет-корень (обычно главное окно). Если None, корень первого
+    уровня ищется среди QApplication.topLevelWidgets() по (class, name, index).
+
+    Возвращает найденный QObject либо None, если текущее дерево не совпало.
+    """
+
+    def _resolve_top_level_root(level: dict[str, Any]) -> QObject | None:
+        """Найти top-level виджет приложения, соответствующий описанию уровня."""
+        app = QApplication.instance()
+        if app is None:
+            return None
+
+        candidates = [
+            w for w in app.topLevelWidgets()
+            if w.metaObject().className() == level["class"]
+               and (not level["name"] or w.objectName() == level["name"])
+        ]
+        index = level["index"]
+        return candidates[index] if index < len(candidates) else None
+
+    def _find_matching_child(parent: QObject, level: dict[str, Any]) -> QObject | None:
+        """
+        Найти прямого ребёнка `parent`, совпадающего с уровнем пути
+        по (class, name, index). Фильтр идентичен тому, что в dump_widget_path,
+        поэтому индексы согласованы.
+        """
+        candidates = [
+            child for child in parent.children()
+            if child.metaObject().className() == level["class"]
+               and (not level["name"] or child.objectName() == level["name"])
+        ]
+        index = level["index"]
+        return candidates[index] if index < len(candidates) else None
+
+    if isinstance(path, str):
+        path = json.loads(path)
+    if not path:
+        return None
+
+    # 1) определить корень
+    if root is None:
+        root = _resolve_top_level_root(path[0])
+        if root is None:
+            return None
+
+    # 2) спуск по уровням, начиная со второго
+    node: QObject = root
+    for level in path[1:]:
+        node = _find_matching_child(node, level)
+        if node is None:
+            return None
+    return node
+
+
 
 @progress_decorator
 def get_answ_ai(promt,hook_prog_bar=None):
@@ -8668,6 +8986,26 @@ class PageManager:
             )
         return old_page != self.current_page
 
+def get_headers(table: QtWidgets.QTableWidget,aliases_header):
+
+    use_aliases = True if aliases_header else False
+    result = []
+    for i in range(table.columnCount()):
+        item = table.horizontalHeaderItem(i)
+        if item is None:
+            result.append(None)
+            continue
+        internal_name = item.data(QtCore.Qt.UserRole)
+        if use_aliases and internal_name is not None:
+            try:
+                json.dumps(internal_name, sort_keys=True)
+            except (TypeError, ValueError):
+                internal_name = item.text()
+            result.append(internal_name)
+        else:
+            result.append(item.text())
+    return result
+
 
 class Dialog_tbl(QtWidgets.QDialog):  # диалоговое окно
     def __init__(self, parent, msg:str, dict_or_list, btn0_name:str="Ввод",
@@ -8872,7 +9210,7 @@ class Dialog_tbl(QtWidgets.QDialog):  # диалоговое окно
 
 
         #===============================resize==================================
-        self.headers_hash = F.hash_data({'headers':self.get_headers()})
+        self.headers_hash = F.hash_data({'headers':get_headers(self.ui.tbl,self.aliases_header)})
         set_title_for_resize_event(tbl,self.headers_hash)
         if parent is not None:
             connect_to_resize_tablew(parent, tbl, qt_tmp_dir())
@@ -9364,21 +9702,6 @@ class Dialog_tbl(QtWidgets.QDialog):  # диалоговое окно
         self.ui.btn_forward.setEnabled(self.page_manager.can_go_forward)
         self.ui.btn_skip_forward.setEnabled(self.page_manager.can_go_forward)
 
-    def get_headers(self):
-        table: QtWidgets.QTableWidget = self.ui.tbl
-        use_aliases = True if self.aliases_header else False
-        result = []
-        for i in range(table.columnCount()):
-            item = table.horizontalHeaderItem(i)
-            if item is None:
-                result.append(None)
-                continue
-            internal_name = item.data(QtCore.Qt.UserRole)
-            if use_aliases and internal_name is not None:
-                result.append(internal_name)
-            else:
-                result.append(item.text())
-        return result
 
     def fill_dialog_tbl(self, data: typing.Any, user_data: typing.Any = None):
         fill_wtabl(
@@ -10615,7 +10938,7 @@ def msgboxg_get_table_ok_inf(self, msg, dict_or_list, btn0_name="OK", btn1_name=
                              styleSheet=None,parent_self=None,sortingEnabled=False, save_column_sort_hh: bool = False,
                              aliases_header:dict=None,showFullScreen=False,showMaximized=False,page_manager:PageManager=None,
                              decorate_dialog: typing.Callable[["Dialog_tbl"], None] = None,
-                            floating_btn_mngr: FloatingButtonManager=None,
+                            floating_btn_mngr: FloatingButtonManager=None,dict_or_list_user_data=None
                              ):
     if self:
         self.__ansver_Dialog_tbl = None
@@ -10634,7 +10957,8 @@ def msgboxg_get_table_ok_inf(self, msg, dict_or_list, btn0_name="OK", btn1_name=
                             ExtendedSelection=ExtendedSelection,selectRows=selectRows,func_oform_filtr=func_oform_filtr,
                             load_links=load_links, conn_func_label_link=conn_func_label_link,styleSheet=styleSheet,parent_self=parent_self,
                             sortingEnabled=sortingEnabled, save_column_sort_hh=save_column_sort_hh,
-                            aliases_header=aliases_header,show_mode=show_mode,page_manager=page_manager,
+                            aliases_header=aliases_header,show_mode=show_mode,dict_or_list_user_data=dict_or_list_user_data,
+                            page_manager=page_manager,
                             decorate_dialog=decorate_dialog,floating_btn_mngr=floating_btn_mngr)
     returnValue = dialog_tbl.exec()
     return
@@ -12038,8 +12362,6 @@ def fill_filtr_c(self, tblf:QtWidgets.QTableWidget, tbl:QtWidgets.QTableWidget, 
         ConnectFilterKeyEvents(self, tbl, tblf)
 
 
-
-
         def fnc_check_box_select(lbl:InteractiveLabelInstance,row:int,clmn:int,add_data:dict):
             list_data: list[str] = add_data['list_data']
             list_text: list[str] = add_data['list_text']
@@ -12326,13 +12648,15 @@ class ConnectFilterKeyEvents:
             return
         return active_window.findChild(QtWidgets.QTableWidget, filter_table_name)
 
-def qt_tmp_dir():
+def qt_tmp_dir(end_sep:bool=False):
     ima_module = F.name_of_executable_file_c().split('.')[0]
     if F.existence_file_c(os.sep.join([F.put_po_umolch() ,'mes_tmp'])) == False:
         F.create_dir_c(os.sep.join([F.put_po_umolch() ,'mes_tmp']))
     if F.existence_file_c(os.sep.join([F.put_po_umolch() ,'mes_tmp' , ima_module])) == False:
         F.create_dir_c(os.sep.join([F.put_po_umolch() ,'mes_tmp' , ima_module]))
-    return os.sep.join([F.put_po_umolch() ,'mes_tmp' , ima_module])
+
+    sep = os.sep if end_sep else ""
+    return os.sep.join([F.put_po_umolch() ,'mes_tmp' , ima_module]) + sep
 
 StackState = namedtuple('StackState', 'data,current_num')
 
@@ -12693,7 +13017,10 @@ def debounce_qt(
 
     # timer create
     if key not in self._debounce_timers:
-        timer = QtCore.QTimer(self)
+        if isinstance(self, QObject):
+            timer = QtCore.QTimer(self)
+        else:
+            timer = QtCore.QTimer()
 
         timer.setSingleShot(True)
 
@@ -12736,6 +13063,7 @@ def connect_to_resize_treew(self, tree_o:QtWidgets.QTreeWidget,tmp_dir)->ResizeT
         lambda idx, old, new, t=target: _on_resize_event(self, t)
     )
     return target
+
 
 def connect_to_resize_tablew(self, table:QtWidgets.QTableWidget,tmp_dir)->ResizeTarget:
 
@@ -12872,7 +13200,7 @@ def _on_resize_event(self, target: ResizeTarget):
 
         # QTableWidget / QTreeWidget
         return [widget.columnWidth(i) for i in range(widget.columnCount())]
-
+        #{widget.horizontalHeaderItem(i).text(): widget.columnWidth(i) for i in range(widget.columnCount())}
     _MOUSE_LEFT = QtCore.Qt.LeftButton
 
     # защита от дребезга сигналов в конце секунды
@@ -12955,7 +13283,6 @@ def _on_resize_event(self, target: ResizeTarget):
         
 
 
-
 @onerror
 def on_section_resized_tree(self, header, idx, old, new,*args):
     #print(f"resize: {header.objectName()}  col={idx} {old}->{new}")
@@ -12965,112 +13292,6 @@ def on_section_resized_tree(self, header, idx, old, new,*args):
         _on_resize_event(self, target)
     #on_section_resized('', qt_tmp_dir(), header)
 
-
-
-
-@onerror
-def on_section_resized_del(self, tmp_dir: str, widget_obj=None, *args):#del
-    if isinstance(self, str):
-        msgbox(f'on_section_resized error: self->str = {self}')
-        return
-
-    def is_objects_blocked_resize(self):
-        if not hasattr(self, "_fl_block_all_obj_resize"):
-            return False
-        return self._fl_block_all_obj_resize
-
-    def allowed_to_post(obj):
-        return isinstance(obj, _ALLOWED_SECTION_RESIZED_TYPES)
-
-    # Если левая кнопка мыши не нажата — это не пользовательский ресайз
-    if not (QtWidgets.QApplication.mouseButtons() & QtCore.Qt.LeftButton):
-        return
-
-    if is_objects_blocked_resize(self):
-        return
-    with block_all_obj_resize(self):
-        try:
-            ms = QtCore.QTime.currentTime().msec()
-            # разрешаем срабатывать только если миллисекунды в первой трети секунды
-            if ms > 950:
-                return
-        except:
-            pass
-
-        if widget_obj is None:
-            try:
-                widget_obj = self.sender()
-            except RuntimeError:
-                return
-        if widget_obj is None:
-            return
-
-        if not allowed_to_post(widget_obj):
-            return
-
-        try:
-            if is_table_not_active(widget_obj):
-                return
-            if is_table_updating(widget_obj):
-                return
-            if is_table_sorting(widget_obj):
-                return
-
-
-        except RuntimeError:  # 03.04.2026
-            return
-
-        if isinstance(widget_obj, QtWidgets.QDockWidget):
-            widget_obj: QtWidgets.QDockWidget
-            if not self.dockWidgetArea(widget_obj):
-                return
-            obj_name = widget_obj.objectName()
-            tbl = widget_obj
-        elif isinstance(widget_obj, QtWidgets.QHeaderView):
-            # Получаем родительский виджет (сам QTableWidget)
-            tbl = widget_obj.parentWidget()
-            obj_name = tbl.objectName()
-            if 'filtr' in obj_name:
-                return
-        else:
-            tbl = widget_obj
-            obj_name = focus_obj_name()
-
-        try:
-            if tbl == None:
-                print('Ошибка on_section_resized obj == None')
-                return
-
-            spis_width = []
-            if isinstance(widget_obj, QtWidgets.QSplitter):
-                spis_width = tbl.sizes()
-                obj_name = tbl.objectName()
-            elif isinstance(widget_obj, QtWidgets.QDockWidget) and obj_name is not None:
-                area = self.dockWidgetArea(widget_obj)
-                if area in (Qt.LeftDockWidgetArea, Qt.RightDockWidgetArea):
-                    value = widget_obj.width()
-                else:
-                    value = widget_obj.height()
-                spis_width.append(value)
-
-            else:
-                for i in range(tbl.columnCount()):
-                    spis_width.append(tbl.columnWidth(i))
-
-            if isinstance(obj_name, str):
-                key = f'{type(widget_obj).__name__}:{obj_name}'
-                #print(f'{F.now()}  on_section_resized {obj_name} Заряжено')
-                debounce_qt(self, key,
-                            partial(save_width_obj, tmp_dir + F.sep() + obj_name + "_column_widths", spis_width), 500)
-
-                # tbl.viewport().update()
-                # print(f'{obj_name} save {spis_width}')
-            else:
-                print('Ошибка on_section_resized типа фокуса')
-        except:
-            print('on_section_resized Не сохранить параметры столбцов')#
-
-
 def save_width_obj(putf: str, spis_width: list,title_str:str=''):
     try:
         F.delete_file_c(putf + ".pickle")
@@ -13078,8 +13299,114 @@ def save_width_obj(putf: str, spis_width: list,title_str:str=''):
         pass
     F.save_file_pickle(putf + title_str + ".pickle", spis_width)
 
-    print(f'{F.now()} on_section_resized зАписано {putf} {title_str} | {spis_width}')
+    print(f'{F.now()} on_section_resized записано {putf} {title_str} | {spis_width}')
 
+
+
+
+
+#
+# @onerror
+# def on_section_resized_del(self, tmp_dir: str, widget_obj=None, *args):#del
+#     if isinstance(self, str):
+#         msgbox(f'on_section_resized error: self->str = {self}')
+#         return
+#
+#     def is_objects_blocked_resize(self):
+#         if not hasattr(self, "_fl_block_all_obj_resize"):
+#             return False
+#         return self._fl_block_all_obj_resize
+#
+#     def allowed_to_post(obj):
+#         return isinstance(obj, _ALLOWED_SECTION_RESIZED_TYPES)
+#
+#     # Если левая кнопка мыши не нажата — это не пользовательский ресайз
+#     if not (QtWidgets.QApplication.mouseButtons() & QtCore.Qt.LeftButton):
+#         return
+#
+#     if is_objects_blocked_resize(self):
+#         return
+#     with block_all_obj_resize(self):
+#         try:
+#             ms = QtCore.QTime.currentTime().msec()
+#             # разрешаем срабатывать только если миллисекунды в первой трети секунды
+#             if ms > 950:
+#                 return
+#         except:
+#             pass
+#
+#         if widget_obj is None:
+#             try:
+#                 widget_obj = self.sender()
+#             except RuntimeError:
+#                 return
+#         if widget_obj is None:
+#             return
+#
+#         if not allowed_to_post(widget_obj):
+#             return
+#
+#         try:
+#             if is_table_not_active(widget_obj):
+#                 return
+#             if is_table_updating(widget_obj):
+#                 return
+#             if is_table_sorting(widget_obj):
+#                 return
+#
+#
+#         except RuntimeError:  # 03.04.2026
+#             return
+#
+#         if isinstance(widget_obj, QtWidgets.QDockWidget):
+#             widget_obj: QtWidgets.QDockWidget
+#             if not self.dockWidgetArea(widget_obj):
+#                 return
+#             obj_name = widget_obj.objectName()
+#             tbl = widget_obj
+#         elif isinstance(widget_obj, QtWidgets.QHeaderView):
+#             # Получаем родительский виджет (сам QTableWidget)
+#             tbl = widget_obj.parentWidget()
+#             obj_name = tbl.objectName()
+#             if 'filtr' in obj_name:
+#                 return
+#         else:
+#             tbl = widget_obj
+#             obj_name = focus_obj_name()
+#
+#         try:
+#             if tbl == None:
+#                 print('Ошибка on_section_resized obj == None')
+#                 return
+#
+#             spis_width = []
+#             if isinstance(widget_obj, QtWidgets.QSplitter):
+#                 spis_width = tbl.sizes()
+#                 obj_name = tbl.objectName()
+#             elif isinstance(widget_obj, QtWidgets.QDockWidget) and obj_name is not None:
+#                 area = self.dockWidgetArea(widget_obj)
+#                 if area in (Qt.LeftDockWidgetArea, Qt.RightDockWidgetArea):
+#                     value = widget_obj.width()
+#                 else:
+#                     value = widget_obj.height()
+#                 spis_width.append(value)
+#
+#             else:
+#                 for i in range(tbl.columnCount()):
+#                     spis_width.append(tbl.columnWidth(i))
+#
+#             if isinstance(obj_name, str):
+#                 key = f'{type(widget_obj).__name__}:{obj_name}'
+#                 #print(f'{F.now()}  on_section_resized {obj_name} Заряжено')
+#                 debounce_qt(self, key,
+#                             partial(save_width_obj, tmp_dir + F.sep() + obj_name + "_column_widths", spis_width), 500)
+#
+#                 # tbl.viewport().update()
+#                 # print(f'{obj_name} save {spis_width}')
+#             else:
+#                 print('Ошибка on_section_resized типа фокуса')
+#         except:
+#             print('on_section_resized Не сохранить параметры столбцов')#
 
 
 @onerror
@@ -13160,8 +13487,6 @@ def load_column_widths(self='',
             if prop:
                 title = prop
 
-
-
         try:
             spis_width = None
             putf = None
@@ -13188,6 +13513,20 @@ def load_column_widths(self='',
             if spis_width is None:
                 return []
 
+            # Ограничение от ширины разрешения монитора (85)
+            screen_width = None
+            try:
+                screen = tbl.screen() if hasattr(tbl, 'screen') else None
+                if screen is None:
+                    screen = QtWidgets.QApplication.primaryScreen()
+                if screen is not None:
+                    screen_width = screen.availableGeometry().width()
+            except Exception:
+                screen_width = None
+            if screen_width is None:
+                screen_width = 1920
+            max_allowed_width = int(screen_width * 0.85) if screen_width else None
+
             if isinstance(tbl, QtWidgets.QSplitter):
                 tbl.setSizes([int(_) for _ in spis_width])
 
@@ -13203,6 +13542,9 @@ def load_column_widths(self='',
                                 width = int(spis_width[i])
                                 if width < LIMIT_WIDTH:
                                     width = LIMIT_WIDTH
+                                if max_allowed_width is not None and width > max_allowed_width:
+                                    width = max_allowed_width
+                                    print(f'Ширина столбца {tbl.horizontalHeaderItem(i).text()} ограничена {width}')
                                 tbl.setColumnWidth(i,width )
                             else:
                                 if isinstance(tbl, QtWidgets.QTableWidget):

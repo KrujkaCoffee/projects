@@ -503,7 +503,20 @@ F = typing.TypeVar('F')
 if typing.TYPE_CHECKING:
     from project_cust_38.Cust_config import Config
 
-class _SimpMeta(SimpleNamespace):
+
+class _Meta(type):
+    """Метакласс — ловит обращения к атрибутам класса."""
+    def __getattr__(cls, name: str):
+        aliases = cls.__dict__.get("_DICT_ALIASES") or {}
+        if name in aliases:
+            return str(name)
+        raise AttributeError(
+            f"type object '{cls.__name__}' has no attribute '{name}'"
+        )
+
+class _SimpMeta(SimpleNamespace, metaclass=_Meta):
+    _DICT_ALIASES:dict[str,str] = dict()
+
     @classmethod
     def _from_dict(cls, it: dict | None):
         return None if it is None else cls(**cls.prepare(it))
@@ -514,6 +527,10 @@ class _SimpMeta(SimpleNamespace):
 
     def to_dict(self) -> dict:
         return dict(vars(self))
+
+    def _ALIASES(self)->dict[str,str]:
+        return self._DICT_ALIASES
+
 #18.08.25
 class StatisticDecorator:
     config: "Config" = None
@@ -2419,9 +2436,19 @@ def deploy_dict_c(
         return {}
 
     result = {}
+
+
     for dic in list_dicts:
+        fl_is_simp = False
         if not isinstance(dic, dict):
-            continue
+            if isinstance(dic, (_SimpMeta)):
+                dic_o = dic
+                dic = dic.to_dict()
+                fl_is_simp = True
+                keep_key = True
+            else:
+                continue
+
 
         # Проверяем наличие всех ключей для составного ключа
         if isinstance(name_key_column, tuple):
@@ -2452,7 +2479,7 @@ def deploy_dict_c(
         if not keep_key and len(other_items) == 1:
             result[main_key] = next(iter(other_items.values()))
         else:
-            result[main_key] = other_items
+            result[main_key] = other_items if not fl_is_simp else dic_o
 
     return result
 
@@ -3801,15 +3828,22 @@ def gen_class(sample: dict|list[dict], postfix: str = "dict") -> str:
     lines = [
         f"class {name}(F._SimpMeta):",
     ]
+    lines_aliases = []
     for k, v in sample.items():
         t = type(v).__name__
         if t == "NoneType":
             t = "None"
         lines.append(f"    {k}: {t}")
+        lines_aliases.append(f'        "{k}" : "{k}"')
     lines += [
         "",
         
     ]
+    lines += [
+        "    _DICT_ALIASES = {\n" +  ",\n".join(lines_aliases) + ",\n        }",
+
+    ]
+
     return "\n".join(lines)
 
 

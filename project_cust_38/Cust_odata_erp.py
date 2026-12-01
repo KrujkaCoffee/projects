@@ -212,7 +212,11 @@ class OrdersComposit():
             where resp = '{url_hash}' limit 1""",
                 canBranch=True
             )
-            data = CSQ.custom_request_c(db_files,query,rez_dict=True)
+            try:
+                data = CSQ.custom_request_c(db_files,query,rez_dict=True)
+            except Exception as e:
+                print(f'error lazy method: {e}')
+                data = []
             if len(data):
                 fl_naid_lazy = data[0]['s_num']
                 file_hash_lazy = data[0]['hash_file']
@@ -250,7 +254,11 @@ class OrdersComposit():
             rez = response_j
 
         if lazy_method_huours > 0 and db_files != None:
-            add_data_db(db_files, fl_naid_lazy,url_hash,rez,f"{doc_name}:{wet_filtr}",file_hash_lazy)
+            try:
+                add_data_db(db_files, fl_naid_lazy,url_hash,rez,f"{doc_name}:{wet_filtr}",file_hash_lazy)
+            except Exception as e:
+                print(f'{F.now()} error add_data_db: {e}')
+
 
         # Применяем алиасы к данным
         if dict_aliases:
