@@ -27,7 +27,7 @@ import hashlib
 import inspect
 import importlib
 from functools import wraps
-from typing import Any, Generic, TypeVar, overload
+from typing import Any, Generic, TypeVar, overload, ClassVar, Iterable,Iterator, TYPE_CHECKING, Type
 import uuid
 import win32com  # 27.02.2026
 import winreg
@@ -37,7 +37,7 @@ import keyword
 import unicodedata
 from operator import itemgetter
 from types import SimpleNamespace
-
+from dataclasses import dataclass
 try:
     print(f'import config try...')
     import config
@@ -58,6 +58,15 @@ try:
     from decimal import Decimal, getcontext
 except:
     pass
+# HINTS
+
+F = TypeVar('F')
+T = TypeVar("T")
+
+if TYPE_CHECKING:
+    from project_cust_38.Cust_config import Config
+    from project_cust_38.Cust_Qt import TableContext, _ConnectTblMngr
+
 
 if __name__ == '__main__':
     exit()
@@ -495,27 +504,257 @@ def cache_result(minutes: int, tmp_path: str = None):
     return wrap_fn
 #-- 08.07.25
 
-# HINTS
-import typing
 
-F = typing.TypeVar('F')
 
-if typing.TYPE_CHECKING:
-    from project_cust_38.Cust_config import Config
+class Registry(Generic[T]):
+    """Namespace of constants of type T. Subclasses declare attributes."""
+
+    _value_type: ClassVar[type]  # задаётся в подклассе
+
+    @classmethod
+    def items(cls) -> Iterable[T]:
+        for value in vars(cls).values():
+            if isinstance(value, cls._value_type):
+                yield value
 
 
 class _Meta(type):
     """Метакласс — ловит обращения к атрибутам класса."""
+    def __getattribute__(cls, name: str):
+        # 1) обычный lookup (найдёт property-дескриптор)
+        attr = type.__getattribute__(cls, name)
+
+        # 2) если это property и запрошен на классе — вернуть str(name)
+        if isinstance(attr, property):
+            return str(name)
+
+        # 3) если это обычная функция/дескриптор — можно тоже обработать
+        return attr
+
     def __getattr__(cls, name: str):
-        aliases = cls.__dict__.get("_DICT_ALIASES") or {}
+        aliases = cls.__dict__.get("DICT_ALIASES",None)
+        if aliases is None:
+            aliases =  {}
         if name in aliases:
             return str(name)
         raise AttributeError(
             f"type object '{cls.__name__}' has no attribute '{name}'"
         )
 
-class _SimpMeta(SimpleNamespace, metaclass=_Meta):
-    _DICT_ALIASES:dict[str,str] = dict()
+
+@dataclass(frozen=True)
+class AttrInfo:
+    alias: str
+    is_uid: bool = False
+    visible: bool = True
+    name: str = ""      # автозаполняется в _SimpTemplateAliases из ключа
+
+    @property
+    def alias_ui(self) -> str:
+        return self.alias if self.visible else f"_{self.alias}"
+
+class _SimpTemplateAliases(dict[str, AttrInfo]):
+    """DICT_ALIASES: name -> AttrInfo.
+
+    Принимает либо **kwargs, либо готовый dict (для auto-wrap):
+        _SimpTemplateAliases(id=AttrInfo("ID", is_uid=True), name="Наименование")
+        _SimpTemplateAliases({"id": AttrInfo("ID", is_uid=True), "name": "Наименование"})
+    """
+
+    def __init__(self, mapping: dict | None = None, /, **fields):
+        items = dict(mapping or {})
+        items.update(fields)
+        super().__init__({k: self._coerce(k, v) for k, v in items.items()})
+
+    @staticmethod
+    def _coerce(key: str, spec: "str | AttrInfo") -> AttrInfo:
+        if isinstance(spec, str):
+            return AttrInfo(alias=spec, name=key)
+        if isinstance(spec, AttrInfo):
+            spec.name = key
+            return spec
+        raise TypeError(
+            f"_SimpTemplateAliases[{key!r}]: AttrInfo or str expected, got {type(spec).__name__}"
+        )
+
+    def _explicit_uid_name(self) -> str | None:
+        for name, it in self.items():
+            if it.is_uid:
+                return name
+        return None
+
+    def resolve_uid_name(self, default: str) -> str:
+        return self._explicit_uid_name() or default
+
+    def to_alias_map(self) -> dict[str, str]:
+        return {name: it.alias for name, it in self.items()}
+
+    def to_ui_alias_map(self) -> dict[str, str]:
+        return {name: it.alias_ui for name, it in self.items()}
+
+    def __repr__(self) -> str:
+        parts = []
+        for name, it in self.items():
+            tag = "uid" if it.is_uid else ("hidden" if not it.visible else "")
+            parts.append(f"{name}={it.alias!r}" + (f"[{tag}]" if tag else ""))
+        return f"_SimpTemplateAliases({', '.join(parts)})"
+
+class _SimpTemplate():#построение данных для таблицы:
+
+    TRANSPONE_NAME = '_name'
+    TRANSPONE_VALUE_NAME = 'value'
+
+
+    def __init__(self,parent:'_ConnectTblMngr'):
+        self.parent:_ConnectTblMngr = parent
+        self.dict_aliases = dict()
+        self.fnc_transpose_adjust = None
+        self.fnc_adjust = None
+
+    @property
+    def is_fnc_transpose_adjust(self):
+        if self.fnc_transpose_adjust:
+            return True
+        return False
+
+    @property
+    def is_fnc_adjust(self):
+        if self.fnc_adjust:
+            return True
+        return False
+
+    def __repr__(self) -> str:
+        return (
+            f"{type(self).__name__}("
+            f"aliases={list(self.dict_aliases)!r}, "
+            f"transpose_adjust={'+' if self.fnc_transpose_adjust else '-'}, "
+            f"adjust={'+' if self.fnc_adjust else '-'})"
+        )
+    def _template_transpose_adjust(self,data:list[dict],aliases:dict[str,str])->list[dict]:
+        if self.fnc_transpose_adjust:
+            rez = self.fnc_transpose_adjust(data, aliases)
+            if rez is None or len(rez) != 2:
+                raise ValueError(f"fnc_transpose_adjust must return tuple of 2 elements")
+            return rez
+        return data, aliases
+
+    def _template_adjust(self,data:list[dict]|dict[str])->list[dict]|dict[str]:
+        if self.fnc_adjust:
+            rez =  self.fnc_adjust(data)
+            if rez is None:
+                raise ValueError(f"fnc_adjust must return data of 1 elements")
+            return rez
+        return data
+
+    def _template_transpose(self,
+                    transpose_key_name = "Параметр",transpose_val_name = "Значение")->tuple[list,dict]|tuple[dict,dict]:
+
+        result = []
+        obj = self.parent.parent
+        for k,text in self.dict_aliases.items():
+            val = getattr(obj,k,None)
+            result.append({self.TRANSPONE_NAME:k,'text':text,self.TRANSPONE_VALUE_NAME:val})
+
+        return self._template_transpose_adjust(result,
+                                       {self.TRANSPONE_NAME:self.TRANSPONE_NAME,
+                                        'text':transpose_key_name,
+                                        self.TRANSPONE_VALUE_NAME:transpose_val_name})
+
+    def _template(self) -> dict:
+        rez = dict()
+        obj = self.parent.parent
+        for name, it in self.dict_aliases.items():
+            val = getattr(obj, name, None)
+            rez[name] = val
+        return self._template_adjust(rez)
+
+class _SubscribeChangeMngr:
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._change_links = []
+
+    def subscribe(self, fn):
+        self._change_links.append(fn)
+
+    def unsubscribe(self, fn):
+        self._change_links.remove(fn) if fn in self._change_links else None
+
+    def _update_tbl_data_by_attr_value(self, name
+                                       , value):
+        if not hasattr(self, 'DICT_ALIASES'):
+            return
+
+        if name not in self.DICT_ALIASES:
+            return
+        for fn in self._change_links:
+            if fn is not None:
+                fn(self, name)
+
+    def update_data_property(self, name_attr: str = None):
+        value = getattr(self, name_attr, None)
+        self._update_tbl_data_by_attr_value(name_attr, value)
+
+class _SimpMeta(_SubscribeChangeMngr,SimpleNamespace, metaclass=_Meta):#модель/элемент
+    DICT_ALIASES:ClassVar[_SimpTemplateAliases] = _SimpTemplateAliases()
+    _DEFAULT_UID_ATTR_NAME = '_my_uid'
+    connect_manager_o:'_ConnectTblMngr'
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        uid_name = type(self).uid_attr_name()  # всегда str
+        if uid_name == self._DEFAULT_UID_ATTR_NAME:
+            setattr(self, uid_name, generate_uuid())
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        raw = cls.__dict__.get("DICT_ALIASES")
+        if raw is not None and not isinstance(raw, _SimpTemplateAliases):
+            cls.DICT_ALIASES = _SimpTemplateAliases(raw)
+
+    def __setattr__(self, name, value):
+        super().__setattr__(name, value)
+        self._update_tbl_data_by_attr_value(name, value)
+
+
+    def __repr__(self) -> str:
+        return (
+            f"{type(self).__name__}("
+            f"uid_name={self.uid_name!r}, "
+            f"uid={self.uid!r}, "
+            f"attrs={len(vars(self))})"
+        )
+
+    @classmethod
+    def ALIASES(cls)->dict[str,str]:
+        return cls.DICT_ALIASES.to_alias_map()
+
+
+    @property
+    def is_object_space(self)->bool:
+        return False
+
+    @property
+    def uid_name(self):
+        return type(self).uid_attr_name()
+
+    @property
+    def uid(self):
+        return getattr(self, self.uid_name, None)
+
+    @classmethod
+    def uid_attr_name(cls) -> str:
+        # 1) явное объявление — своё или унаследованное
+        for base in cls.__mro__:
+            if base in (object, _SimpMeta):
+                continue
+            explicit = base.__dict__.get('UID_ATTR_NAME')
+            if explicit is not None:
+                return explicit
+        # 2) из DICT_ALIASES (свой или унаследованный — через обычный lookup)
+        return cls.DICT_ALIASES.resolve_uid_name(default=cls._DEFAULT_UID_ATTR_NAME)
+
+
+    def _________________INNER_____________():pass
 
     @classmethod
     def _from_dict(cls, it: dict | None):
@@ -528,8 +767,73 @@ class _SimpMeta(SimpleNamespace, metaclass=_Meta):
     def to_dict(self) -> dict:
         return dict(vars(self))
 
-    def _ALIASES(self)->dict[str,str]:
-        return self._DICT_ALIASES
+TS = TypeVar("TS", bound=_SimpMeta)
+
+class ObjectSpace( Generic[TS]):#контейнер элементов.
+    DICT_ALIASES:ClassVar[_SimpTemplateAliases] = _SimpTemplateAliases()
+    connect_manager_o:'_ConnectTblMngr'
+    _dict_elems: dict[int | str, TS]
+    def __init__(self,cls:Type[TS]):
+        super().__init__()
+        self.obj_cls:Type[TS] = cls
+        self.uid_name = self.obj_cls.uid_attr_name()
+        if self.uid_name is None:
+            raise AttributeError(f'ObjectSpace Не указан UID_ATTR_NAME')
+        self._dict_elems:dict[int|str,TS] = dict()
+        self._uuid_attr_name = None
+
+    def __iter__(self) -> Iterator[TS]:
+        return iter(self._dict_elems.values())
+
+    def __len__(self) -> int:
+        return len(self._dict_elems)
+
+    def __getitem__(self, uid: int | str) -> TS:
+        return self._dict_elems[uid]
+
+    def __repr__(self) -> str:
+        return (
+            f"{type(self).__name__}("
+            f"obj_cls={self.obj_cls.__name__}, "
+            f"uid_name={self.uid_name!r}, "
+            f"len={len(self)})"
+        )
+
+    @property
+    def is_object_space(self)->bool:
+        return True
+
+    @property
+    def elems(self):
+        return [it for it in self._dict_elems.values()]
+
+
+    def ___________ELEMS______________(self):pass
+    def clear_data(self):
+        self._dict_elems = dict()
+
+    def add_elem(self,it:TS):
+        if self.uid_name is None:
+            return
+        uid = getattr(it, self.uid_name, None)
+        if uid is None:
+            raise ValueError(f'add_elems err: elem (it) has not uid')
+        it.subscribe(self.connect_manager_o.on_row_changed)
+        self._dict_elems[uid] = it
+
+    def add_elems(self,list_objs: list[TS]):
+        for it in list_objs:
+            self.add_elem(it)
+
+    def get_by_idx(self,idx:int=0)->TS:
+        name =list(self._dict_elems.keys())[idx]
+        return self._dict_elems[name]
+
+    def get_by_uid(self,name:str|int)->TS:
+        return self._dict_elems[name]
+
+
+
 
 #18.08.25
 class StatisticDecorator:
@@ -754,6 +1058,10 @@ class Cust_path:
 
     def __repr__(self):
         return f"Cust_path('{self.path}')"
+
+def path_to_module_file_c(module, end_sep=True)->str:
+    base = os.path.dirname(os.path.abspath(module.__file__))
+    return base + os.sep if end_sep else base
 
 def path_to_caller_file_c(end_sep=True):
     caller_globals = sys._getframe(1).f_globals
@@ -1494,7 +1802,8 @@ def to_binary_pickle(obj):
 
 def from_binary_pickle(blob):
     try:
-        return pickle.loads(blob)
+        rez = pickle.loads(blob)
+        return rez
     except Exception as e:
         print('Ошибка pickle:', type(e), e)
         raise
@@ -1502,7 +1811,14 @@ def from_binary_pickle(blob):
 def is_empty_blob(blob):
     return blob in ('', b'', None)
 
+def is_empty_file(putima)->bool:
+    return os.path.getsize(putima) == 0
+
+
 def load_file_pickle(putima)->dict:
+    if is_empty_file(putima):
+        print(f'Файл пуст: {putima!r}')
+        return {}
     try:
         with open(putima, 'rb') as f:
             return pickle.load(f)
@@ -3492,6 +3808,17 @@ def replace_forbidden_symbols_for_1c_sql(string: str) -> str: #27.08.25
         string = string.replace(_from, _to)
     return string
 
+
+def generate_uuid(as_string: bool = True) -> str | uuid.UUID:
+    """
+    Генерирует UUID версии 4 (случайный).
+
+    :param as_string: если True — возвращает str, иначе объект UUID
+    :return: новый UUID
+    """
+    new_uuid = uuid.uuid4()
+    return str(new_uuid) if as_string else new_uuid
+
 def uuid_to_1c_ref(guid_str: str) -> str:
     parts = guid_str.lower().split("-")
     p1, p2, p3, p4, p5 = parts
@@ -3840,7 +4167,7 @@ def gen_class(sample: dict|list[dict], postfix: str = "dict") -> str:
         
     ]
     lines += [
-        "    _DICT_ALIASES = {\n" +  ",\n".join(lines_aliases) + ",\n        }",
+        "    DICT_ALIASES = {\n" +  ",\n".join(lines_aliases) + ",\n        }",
 
     ]
 
@@ -3854,3 +4181,29 @@ def gen_aliases(sample: dict|list[dict]|_SimpMeta):
         sample = sample.to_dict()
     lines = [f'"{k}" : "{k}"' for k in sample.keys()]
     return "DICT_ALIASES = {\n" +  ",\n".join(lines) + "\n}"
+
+
+
+def gen_object_space(
+    pair_name: str,
+    *,
+    fields: dict[str, str] | None = None,
+) -> None:
+    """Печатает шаблон value-object + registry для пары {pair_name} / {pair_name}_s."""
+    registry_name = f"{pair_name}_s"
+
+    if fields:
+        body = "\n".join(f"    {name}: {typ}" for name, typ in fields.items())
+    else:
+        body = "    ..."
+    rez = f"\n" + \
+        f"\n" + \
+        f"@dataclass(frozen=True)\n" +\
+        f"class {pair_name}:\n" +\
+        f"{body}\n" +\
+        f"\n" +\
+        f"\n" +\
+        f"class {registry_name}(F.Registry[{pair_name}]):\n" +\
+        f"    _value_type = {pair_name}\n"
+
+    return rez

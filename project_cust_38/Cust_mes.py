@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import dataclasses
-import json
 import logging
 import datetime
 import pathlib
@@ -12418,66 +12417,25 @@ class Fields_db_info():
         return rez
 
     def _get_path_user_cfg(self, pref: str = '') -> str:
-        app_name = (F.name_of_executable_file_c() or '').split('.')[0]
-        return os.path.join(F.put_po_umolch(), 'mes_tmp', app_name, f'{pref}fields.pickle')
+        """
 
-    @staticmethod
-    def _write_user_data(settings, key, data) -> bool:
-        if settings is None or not settings.isWritable():
-            return False
-        previous = settings.value(key)
-        settings.setValue(key, json.dumps(data, ensure_ascii=False))
-        settings.sync()
-        if settings.status() == QtCore.QSettings.NoError:
-            return True
-        if previous is None:
-            settings.remove(key)
-        else:
-            settings.setValue(key, previous)
-        return False
+        :param pref: 'f"poki_{CFG.Config.place.poki}_"'
+        :return:
+        """
 
-    @staticmethod
-    def _valid_user_data(data) -> dict:
-        if not isinstance(data, dict):
-            return {}
-        return {name: row for name, row in data.items()
-                if isinstance(name, str) and isinstance(row, dict)
-                and row.get('hidden') in (False, True) and 'order' in row
-                and (row['order'] is None or type(row['order']) is int)}
+        path = os.path.join(tmp_dir(), f'{pref}fields.pickle')
+        return path
 
-    def load_user_data(self, pref: str = '') -> dict | None:
-        settings = CFG.app_profile_settings()
-        key = f'kal_plan/fields/{pref.rstrip("_") or "default"}'
-        if settings is not None and settings.contains(key):
-            try:
-                data = self._valid_user_data(json.loads(settings.value(key, '', type=str)))
-                if data:
-                    return data
-            except (TypeError, ValueError):
-                logging.warning('[Fields_db_info] Не удалось прочитать профиль КПЛ %s', key)
+    def load_user_data(self, pref: str = '') -> dict[dict] | None:
+        if F.existence_file_c(self._get_path_user_cfg(pref)):
+            dict_cnf = F.load_file_pickle(self._get_path_user_cfg(pref))
+            return dict_cnf
+        return
 
-        legacy_path = self._get_path_user_cfg(pref)
-        if not os.path.isfile(legacy_path):
-            return None
-        try:
-            data = self._valid_user_data(F.load_file_pickle(legacy_path))
-        except (OSError, EOFError):
-            logging.warning('[Fields_db_info] Не удалось прочитать прежний профиль КПЛ %s', key, exc_info=True)
-            return None
-        if not data:
-            return None
-        if settings is not None and not settings.contains(key):
-            if not self._write_user_data(settings, key, data):
-                logging.warning('[Fields_db_info] Не удалось перенести профиль КПЛ %s', key)
-        return data
-
-    def save_user_data(self) -> bool:
-        self.first_load = False
-        self.force_view = False
-        self.fix_indx()
+    def save_user_data(self):
         rez_dict = {_.name_mes: {'hidden': not _.usr_hide, 'order': _.usr_idx} for _ in self.list_fields}
-        settings = CFG.app_profile_settings()
-        return self._write_user_data(settings, f'kal_plan/fields/poki_{CFG.Config.place.poki}', rez_dict)
+        F.save_file_pickle(self._get_path_user_cfg(f"poki_{CFG.Config.place.poki}_"), rez_dict)
+        return True
 
     def fill_tbl_idx(self, t: CQT.TableContext):
         for name, idx in t.nf.items():

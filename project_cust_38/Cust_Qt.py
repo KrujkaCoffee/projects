@@ -84,6 +84,40 @@ try:
 except:
     print(f'Ошибка импортирования project_cust_38.Cust_RichTextEditor')
 
+class ThemeManager:
+
+    @staticmethod
+    def apply(app):
+        try:
+            apply_stylesheet(
+                app,
+                theme="dark_teal.xml",
+            )
+        except:
+            print("Error applying theme, qt_material is not installed")
+
+
+    @staticmethod
+    def editable_cell(palette=None):
+        if palette is None:
+            palette = ThemeManager.app_palette()
+        return palette.color(QtGui.QPalette.Base).getRgb()
+
+    @staticmethod
+    def readonly_cell(palette=None):
+        if palette is None:
+            palette = ThemeManager.app_palette()
+        return palette.color(QtGui.QPalette.Base).darker(105).getRgb()
+
+    @staticmethod
+    def placeholder(palette=None):
+        if palette is None:
+            palette = ThemeManager.app_palette()
+        return palette.color(QtGui.QPalette.Mid)
+
+    @staticmethod
+    def app_palette():
+        return QApplication.instance().palette()
 
 ERP_EDIT_CSS = """
         QTableWidget {
@@ -215,9 +249,10 @@ WHATS_NEW_CSS = """
     }
     """
 MES_CSS = """
+    /* MES_CSS */
     QTableWidget {
     border: none;
-    background-color: rgb(250,250,250);
+    background-color: rgb(&EDITABLE_CLR);
     color: rgb(40,40,40);
     selection-background-color: transparent;
     }
@@ -282,8 +317,9 @@ MES_CSS = """
     color: rgb(140,140,140);
     }
     """
+MES_CSS = MES_CSS.replace("&EDITABLE_CLR", 'rgb(250,250,250)')
 MES_EDIT_CSS = """
-
+    /* MES_EDIT_CSS */
     QTableWidget {
     border: none;
     gridline-color: rgb(230,230,230);
@@ -606,35 +642,54 @@ FILTR_TOOLTIP = f"""фильтр по вхождению: \n* - любой си�
                         \n'... - RegEx \nдаты: <24-11-11 & >24-11-01 или >сегодня(-5) & <now()\n
                             числа: <100 или >=31.72"""
 
-class ThemeManager:
-
-    @staticmethod
-    def apply(app):
-        try:
-            apply_stylesheet(
-                app,
-                theme="dark_teal.xml",
-            )
-        except:
-            print("Error applying theme, qt_material is not installed")
 
 
-    @staticmethod
-    def editable_cell(palette):
-        return palette.color(QtGui.QPalette.Base).getRgb()
 
-    @staticmethod
-    def readonly_cell(palette):
-        return palette.color(QtGui.QPalette.Base).darker(104).getRgb()
 
-    @staticmethod
-    def placeholder(palette):
-        return palette.color(QtGui.QPalette.Mid)
+@dataclass(frozen=True)
+class AlignText:
+    name: str
+    value: Any
 
 class ColorPickReturn(enum.IntEnum):
     rgb = 1     # (255, 255, 255)
     hex = 2     # '#ff9df2'
     q_color = 3 # QColor
+
+class SelectionModes(enum.Enum):
+    """
+                Число	Константа (SelectionMode)	Описание
+            0	    NoSelection	                Выделение запрещено
+            1	    SingleSelection	            Только один элемент (по умолчанию)
+            2	    MultiSelection	            Множественный выбор (Ctrl+ЛКМ, но без Shift)
+            3	    ExtendedSelection	        Расширенный выбор (как в проводнике — работает Shift и Ctrl)
+            4	    ContiguousSelection	        Только смежные элементы (работает Shift, но не Ctrl)
+    """
+    SingleSelection = ('SingleSelection',QTableWidget.SelectionMode.SingleSelection)
+    ExtendedSelection = ('ExtendedSelection',QTableWidget.SelectionMode.ExtendedSelection)
+    MultiSelection = ('MultiSelection',QTableWidget.SelectionMode.MultiSelection)
+    ContiguousSelection = ('ContiguousSelection',QTableWidget.SelectionMode.ContiguousSelection)
+    NoSelection = ('NoSelection',QTableWidget.SelectionMode.NoSelection)
+
+    def __init__(self, label: str, qt_enum):
+        self.label = label
+        self.obj = qt_enum
+
+    def __str__(self):
+        return self.label
+
+class SelectionBehaviors(enum.Enum):
+    SelectRows    = ('SelectRows',    QTableWidget.SelectionBehavior.SelectRows)
+    SelectItems   = ('SelectItems',   QTableWidget.SelectionBehavior.SelectItems)
+    SelectColumns = ('SelectColumns', QTableWidget.SelectionBehavior.SelectColumns)
+
+    def __init__(self, label: str, qt_enum):
+        self.label = label
+        self.obj = qt_enum
+
+    def __str__(self):
+        return self.label
+
 
 
 class TblFieldOrderMngr:
@@ -1608,7 +1663,7 @@ class Cursor():
         self.objQt = None
         self._cache: QtGui.QCursor | None = None
         if isinstance(path_objQt,str):
-            full_path = os.path.join(F.path_to_execut_file_c(), 'cur', path_objQt)
+            full_path = os.path.join(F.path_to_caller_file_c(), 'cur', path_objQt)
             if F.existence_file_c(full_path):
                 self.path = full_path
             else:
@@ -1646,6 +1701,7 @@ class Cursors():
     dragcopy:Cursor = Cursor(QtCore.Qt.DragCopyCursor)
     closedhand: Cursor = Cursor(QtCore.Qt.ClosedHandCursor)
     sizehorcursor: Cursor = Cursor(QtCore.Qt.SizeHorCursor)
+    ibeam: Cursor = Cursor(QtCore.Qt.IBeamCursor)
     double_click: Cursor = Cursor("dbl_clc")
     right_click: Cursor = Cursor("pkm")
     double_and_context: Cursor = Cursor("dbl_and_pkm")
@@ -1733,6 +1789,8 @@ class TableContext:
         # защита от повторного __init__
         if getattr(self, "_initialized", False):
             return
+        if isinstance(tbl, TableContext):
+            tbl = tbl.tbl
 
         self._initialized = True #если new вернул старый объект, Python всё равно вызовет init повторно.
         self._destroyed = False
@@ -1744,7 +1802,7 @@ class TableContext:
         self.v_header: TableHeader = TableHeader(self, QtCore.Qt.Vertical)
         self._selected_column:int = self.tbl.currentColumn()
         self._selected_row:int = self.tbl.currentRow()
-
+        self.fnc_oform_cur = None
         self.my_tbl_filtr: QtWidgets.QTableWidget | None = None
         self._load()
 
@@ -1809,7 +1867,7 @@ class TableContext:
                     return QtGui.QCursor(pix)
             return QtGui.QCursor(QtCore.Qt.ArrowCursor)
 
-        base_path = F.path_to_execut_file_c()
+        base_path = F.path_to_caller_file_c()
         cur_dir = os.path.join(base_path, "cur")
 
         self.double_click_cursor = _load_cursor(os.path.join(cur_dir, "dbl_clc"))
@@ -2025,8 +2083,6 @@ class TableContext:
             del self.tbl._table_context
         self.tbl = None
 
-
-
     def name_by_idx(self, column_index : int ) -> str|Any| None :
         for k, i in self.nf.items():
             if i == column_index:
@@ -2042,6 +2098,10 @@ class TableContext:
         if idx is None:
             return
         return self.text_by_idx(idx)
+
+    def upd_text_from_data(self,name_field:str=None,display_formatter:_TCDisplayFormatter|None = None):
+        for row in self.rows():
+            row.upd_text_from_data(name_field,display_formatter=display_formatter)
 
     def set_color_font(self,r:int,g:int,b:int,a:int = 255,col_name = ""):
         for row in self.rows():
@@ -2104,6 +2164,11 @@ class TableContext:
     @property
     def count(self)->int:
         return self._row_count
+
+    def fill(self,list_data:list[dict[str,Any]],aliases:dict[str,str]=None):
+        with table_updating(self.tbl):
+            fill_wtabl(None,self.tbl,auto_type=False,styleSheet=MES_CSS,aliases_header=aliases,
+                   dict_or_list_user_data=list_data)
 
     def set_selection_behavior(self,behavior:SelectionBehavior):
         self.tbl.setSelectionBehavior(eval(f'QtWidgets.QTableWidget.SelectionBehavior.{str(behavior)}'))
@@ -2232,9 +2297,24 @@ class TableContext:
     def width(self,name:str)->int:
         return self.tbl.columnWidth(self.nf[name])
 
+    def set_style_sheet(self,style_sheet:str):
+        self.tbl.setStyleSheet(style_sheet)#
+
     def set_rows_height_multiply(self,val:int|float):
         for r in self.rows():
-            r.set_height(int(F.round_up(r.heigt*val)))
+
+            # базовая высота строки
+            base = r.heigt
+            text_height = getCustData(r.tbl, modifier='font_size')
+            if not text_height:
+                for n in self.nf.keys():
+                    text_height = r.font(n).pointSize()
+                    break
+
+            extra = (val - 1) * (text_height*1.3)
+
+            new_height = base + extra
+            r.set_height(int(F.round_up(new_height)))
 
     def set_rows_height(self,height:int):
         for r in self.rows():
@@ -2366,22 +2446,21 @@ class TableContext:
         return [self.get_row(_) for _ in idxs]
 
 
-    def find_row(self,rules:dict,first=False)->list[TableRow]|TableRow:
+    def find_row(self,rules:dict[str,Any],first=False,by_data=False)->list[TableRow]|TableRow:
+        checks = [(k, v) for k, v in rules.items() if k in self.nf]
+        if not checks:
+            return None if first else []
+
         list_res = []
         for row in self.rows():
-            for k,v in rules.items():
-                if k in row.nf:
-                    if isinstance(v, (list,set,tuple)):
-                        if row.value(k) in v:
-                            list_res.append(row)
-                    else:
-                        if str(row.value(k)) == str(v):
-                            list_res.append(row)
-        if first:
-            if list_res:
-                return list_res[0]
-            return 
-        return list_res
+            for k, v in checks:
+                if row.value(k,get_cust_content=by_data) == v:
+                    if first:
+                        return row
+                    list_res.append(row)
+                    break
+
+        return None if first else list_res
 
     def get_row(self, i)->TableRow:
         return TableRow(self, i)
@@ -2501,7 +2580,8 @@ class TableContext:
             on_double_click=None,
             on_context_menu=None,
             parent_self=None,
-            oform_ui=False,
+            oform_ui:bool=False,
+            fnc_oform_cur=None
     ):
         """
 
@@ -2537,6 +2617,7 @@ class TableContext:
             if on_double_click is not None:
                 self.set_color_font(*(0, 0, 153), col_name=column_name)
                 self.set_font_format(column_name, underline=True)
+        self.fnc_oform_cur = fnc_oform_cur
     # ----------------------------------------------------------
     # event filter header
     # ----------------------------------------------------------
@@ -2665,6 +2746,7 @@ class TableContext:
                 return False
 
             col = index.column()
+            row_i = index.row()
             conf = self._column_events.get(col)
 
             confs = getattr(self, '_file_drop_conf', None)
@@ -2683,12 +2765,14 @@ class TableContext:
             if not conf:
                 update_cursor(self)
                 return False
-
-            if conf["double"] and conf["context"]:
+            fl_use_cur = True
+            if self.fnc_oform_cur:
+                fl_use_cur = self.fnc_oform_cur(self,row_i,col)
+            if conf["double"] and conf["context"] and fl_use_cur:
                 self.tbl.setCursor(self.double_and_context_cursor)
-            elif conf["double"]:
+            elif conf["double"] and fl_use_cur:
                 self.tbl.setCursor(self.double_click_cursor)
-            elif conf["context"]:
+            elif conf["context"] and fl_use_cur:
                 self.tbl.setCursor(self.right_click_cursor)
             else:
                 update_cursor(self)
@@ -2830,7 +2914,7 @@ class TableContext:
     # ----------------------------------------------------------
     def add_cell_edit_events(self,fnc_adjust,add_data=None):
         """
-        :param fnc_bool: def edit_cell(tbl:QtWidgets.QTableWidget,item:QtWidgets.QTableWidgetItem ,add_data=None)->bool:
+        :param fnc_adjust: def fnc_adjust(t:CQT.TableContext,name_field:str,row:CQT.TableRow,new_val,old_val,add_data=None)->bool:
         :param add_data: any
         :return:
         """
@@ -2978,9 +3062,439 @@ class TableContext:
     def sync_vertical_scroll(self, sub_t: TableContext):
         sync_vertical_scroll(self.tbl, sub_t.tbl)
 
+    class AlignsText(F.Registry[AlignText]):
+        left = AlignText('left', QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
+        right = AlignText('left', QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        center = AlignText('left', QtCore.Qt.AlignCenter | QtCore.Qt.AlignVCenter)
+
+
+    def set_text_align(self,name_field:str,align:AlignText=AlignsText.left):
+        for row in self.rows():
+            item = row.item(name_field)
+            if item is not None:
+                item.setTextAlignment(align.value)
+
 
 class CustUserRoles():
     table = 1
+
+
+class TCComboBoxItem:
+    def __init__(self,data_val,text_val:str='',tooltip_val:str=''):
+        self.data = data_val
+        self.text = text_val
+        self.tooltip = tooltip_val
+
+class TCComboBoxData:
+    def __init__(self,first_void=False):
+        self._list_itmes:list[TCComboBoxItem] = []
+        self.first_void:bool = first_void
+        if self.first_void:
+            self._list_itmes.append(TCComboBoxItem(None,'','Не выбрано'))
+        self.current_item_idx = 0
+
+    def set_current_item(self,idx:int|None=None):
+        if idx is None:
+            idx = len(self._list_itmes)-1
+        self.current_item_idx = idx
+
+    def get_current_item(self):
+        return self._list_itmes[self.current_item_idx].data
+
+    def add_item(self,data_val,text_val:str='',tooltip_val:str='',current:bool = False):
+        self._list_itmes.append(TCComboBoxItem(data_val,text_val,tooltip_val))
+        if current:
+            self.set_current_item()
+
+    def get_list_text(self)->list[str]:
+        return [x.text for x in self._list_itmes]
+
+    def get_list_data(self)->list:
+        return [x.data for x in self._list_itmes]
+
+    def get_list_tooltips(self)->list:
+        return [x.tooltip for x in self._list_itmes]
+
+class _TCDisplayFormatter():
+
+
+
+    def __init__(self):
+        self.DICT_BY_NAME: dict[str, str] = {}
+        self.DICT_BY_TYPE: dict[type, str] = {}
+
+        self.DICT_FORMAT_BY_NAME: dict[str, str] = {}
+        self.DICT_OFORM_BY_TYPE: dict[type, str] = {}
+
+        self.DICT_BY_TYPE[bool] = self.bool_ui
+        self.DICT_BY_TYPE[type(None)] = self.none_ui
+        self.DICT_BY_TYPE[datetime] = self.datetime_ui
+
+    def __repr__(self) -> str:
+        return (
+            f"{type(self).__name__}("
+            f"DICT_BY_TYPE={len(self.DICT_BY_TYPE)}, "
+            f"DICT_BY_NAME={len(self.DICT_BY_NAME)}, "
+            f"DICT_OFORM_BY_TYPE={len(self.DICT_OFORM_BY_TYPE)}, "
+            f"DICT_FORMAT_BY_NAME={len(self.DICT_FORMAT_BY_NAME)})"
+        )
+    def __________________BASE_FUNCS______________________________________(self):pass
+
+    def bool_ui(self, val:bool,row:TableRow,*args)->str:
+        if val:
+            return CEMOJ.СтатусыПроизводства.success_tin.symbol
+        return ""
+
+    def none_ui(self, val,row:TableRow,*args)->str:
+        return ''
+
+    def datetime_ui(self,dt:datetime.datetime,row:TableRow,*args)->str:
+        return F.datetostr(dt,"%Y-%m-%d")
+
+    def ______________________________________________________________________________(self):pass
+
+    def get_fnc_text_output(self,name_field:str,val:Any)->Callable|None:
+        if name_field in self.DICT_BY_NAME:
+            return self.DICT_BY_NAME[name_field]
+        if type(val) in self.DICT_BY_TYPE:
+            return self.DICT_BY_TYPE[type(val)]
+        return lambda x,*args:str(x)#fallback
+
+    def get_fnc_format_output(self,name_field:str,val:Any)->Callable|None:
+        if name_field in self.DICT_FORMAT_BY_NAME:
+            return self.DICT_FORMAT_BY_NAME[name_field]
+        if type(val) in self.DICT_OFORM_BY_TYPE:
+            return self.DICT_OFORM_BY_TYPE[type(val)]
+        def dummy(*args,**kwargs):
+            return
+        return dummy#fallback
+
+    def add_type_text_output(self,type:type,fnc:Callable):
+        self.DICT_BY_TYPE[type] = fnc
+
+    def add_name_text_output(self,name:str,fnc:Callable):
+        self.DICT_BY_NAME[name] = fnc
+
+    def add_type_format(self,type:type,fnc:Callable):
+        self.DICT_OFORM_BY_TYPE[type] = fnc
+
+    def add_name_format(self,name:str,fnc:Callable):
+        self.DICT_FORMAT_BY_NAME[name] = fnc
+
+class TableConnectMngr():#миксин-обёртка:
+    def __init__(self,*args, **kwargs):
+        super().__init__(*args, **kwargs)
+
+        self.connect_manager_o = _ConnectTblMngr()
+        self.connect_manager_o.parent = self
+        self.connect_manager_o.calc_aliases()
+        self._conn_adjust()
+        #self.connect_manager_o._display_formatter
+
+    def template_transpose_adjust(self,data:list[dict],aliases:dict[str,str])->list[dict]:
+        return data, aliases
+
+    def template_adjust(self,data:list[dict])->list[dict]:
+        return data
+
+    def _conn_adjust(self):
+        if not self.connect_manager_o.is_object_space:
+            self.connect_manager_o.template_mngr.fnc_adjust = self.template_adjust
+            self.connect_manager_o.template_mngr.fnc_transpose_adjust = self.template_transpose_adjust
+
+class _ConnectTblMngr():# менеджер подключения таблицы:
+
+
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.template_mngr = F._SimpTemplate(self)
+        self._display_formatter = _TCDisplayFormatter()
+        self.parent:F._SimpMeta|F.ObjectSpace = None
+        self._t: TableContext | None = None
+        self._t_path = None
+
+    @property
+    def is_object_space(self)->bool|None:
+        if getattr(self, 'parent',None) is not None:
+            return self.parent.is_object_space
+
+    @property
+    def formatter_o(self):
+        if hasattr(self, '_display_formatter'):
+            return self._display_formatter
+        return None
+
+    def calc_aliases(self):
+        if getattr(self, 'parent',None) is not None:
+            if self.parent.is_object_space:
+                self.template_mngr.dict_aliases = self.parent.obj_cls.ALIASES()
+            else:
+                self.template_mngr.dict_aliases = self.parent.ALIASES()
+    @property
+    def uid_name(self)->None|str:
+        if getattr(self, 'parent',None) is not None:
+            return self.parent.uid_name
+
+    def register_ui_text(self,fnc:Callable[Any,str],name_field:str|None,type_var:type|None=None):
+        if type_var is None and name_field is None:
+            raise Exception('Не указан тип или имя поля')
+        if type_var is not None:
+            self._display_formatter.add_type_text_output(type_var,fnc)
+        if name_field is not None:
+            self._display_formatter.add_name_text_output(name_field,fnc)
+
+    def register_ui_format(self,fnc:Callable,name_field:str|None,type_var:type|None=None):
+        if type_var is None and name_field is None:
+            raise Exception('Не указан тип или имя поля')
+        if type_var is not None:
+            self._display_formatter.add_type_format(type_var,fnc)
+        if name_field is not None:
+            self._display_formatter.add_name_format(name_field,fnc)
+
+
+    def _get_dict_elems(self)->None|dict[str|int,F.ObjectSpace,F._SimpMeta]:
+        if getattr(self, 'parent',None) is not None:
+            if hasattr(self.parent, '_dict_elems') and self.parent._dict_elems:
+                return self.parent._dict_elems
+
+    def connect_tbl(self, t: TableContext):
+        self._t = t
+        self._t_path = dumps_widget_path(t.tbl)
+        if not self.is_object_space:
+            self.parent.subscribe(self.on_row_changed)
+
+    def reconnect_tbl(self):
+        _ConnectTblMngr._resstruct_all_tbl_connects(self.parent)
+
+    def disconnect_tbl(self):
+        _ConnectTblMngr._destruct_all_tbl_connects(self.parent)
+
+    @property
+    def is_connected_tbl(self) -> bool:
+        return self._t is not None
+
+    @staticmethod
+    def _resstruct_all_tbl_connects(root:object):
+        def restore_attrs(objects: dict[int, object], attr_path: str = "_t_path", attr_t: str = "_t") -> None:
+            """Второй проход: чистит атрибут у всех собранных объектов."""
+            for obj in objects.values():
+                if not hasattr(obj, attr_path):
+                    continue
+                try:
+                    path = getattr(obj, attr_path)
+                    widget = restore_widget_by_path(path)
+                    if widget and isinstance(widget, QTableWidget):
+
+                        object.__setattr__(obj, attr_t, TableContext(widget))
+                except (AttributeError, TypeError):
+                    try:
+                        setattr(obj, attr_t, None)
+                    except (AttributeError, TypeError):
+                        pass
+
+        objects = _ConnectTblMngr._collect_all_tbl_connects(root)
+        restore_attrs(objects)
+
+    @staticmethod
+    def _destruct_all_tbl_connects(root:object):
+        def clear_attrs(objects: dict[int, object], attr: str = "_t") -> None:
+            """Второй проход: чистит атрибут у всех собранных объектов."""
+            for obj in objects.values():
+
+                if not _qobject_alive(obj):
+                    continue
+                if not hasattr(obj, attr):
+                    continue
+                try:
+                    object.__setattr__(obj, attr, None)
+                except (AttributeError, TypeError):
+                    try:
+                        setattr(obj, attr, None)
+                    except (AttributeError, TypeError):
+                        pass
+
+        objects = _ConnectTblMngr._collect_all_tbl_connects(root)
+        clear_attrs(objects)
+
+    @staticmethod
+    def _collect_all_tbl_connects(root:object):
+        _SIMPLE: tuple[type, ...] = (str, bytes, int, float, bool, complex, type(None))
+
+        def collect_objects(root: object) -> dict[int, object]:
+            """Собирает все достижимые объекты (не простейшие) в id -> obj."""
+            seen: dict[int, object] = {}
+
+            def walk(value: object) -> None:
+                if isinstance(value, _SIMPLE):
+                    return
+                oid = id(value)
+                if oid in seen:
+                    return
+                seen[oid] = value
+                for child in _children(value):
+                    walk(child)
+
+            walk(root)
+            return seen
+
+        def _children(obj: object) -> Iterable[object]:
+            if isinstance(obj, dict):
+                for k, v in obj.items():
+                    yield k
+                    yield v
+                return
+            if isinstance(obj, (list, tuple, set, frozenset)):
+                yield from obj
+                return
+            # __dict__
+            d = getattr(obj, "__dict__", None)
+            if isinstance(d, dict):
+                yield from d.values()
+            # __slots__ по MRO
+            for cls in type(obj).__mro__:
+                slots = getattr(cls, "__slots__", None)
+                if not slots:
+                    continue
+                if isinstance(slots, str):
+                    slots = (slots,)
+                for name in slots:
+                    if name in ("__dict__", "__weakref__"):
+                        continue
+                    try:
+                        yield getattr(obj, name)
+                    except AttributeError:
+                        continue
+
+        return collect_objects(root)
+
+
+    def _______TBL____________(self):
+        pass
+
+    def _data_for_filling(self)->tuple[list,dict]:
+
+        if self.is_object_space:
+            dict_elems = self._get_dict_elems()
+            if dict_elems:
+                data = [elem.connect_manager_o.template_mngr._template()  for elem in dict_elems.values()]
+                return data, self.template_mngr.dict_aliases
+            return [], self.template_mngr.dict_aliases
+        else:
+            return self.template_mngr._template_transpose()
+
+    def _update_text_tbl(self):
+        if self.is_object_space:
+            dict_elems = self._get_dict_elems()
+            for elem in dict_elems.values():
+                row = self.get_table_row(elem.uid)
+                if row:
+                    row.upd_text_from_data(display_formatter=elem.connect_manager_o._display_formatter)
+        else:
+            self._t.upd_text_from_data(display_formatter=self._display_formatter)
+
+    def fill_tbl(self):
+        if not self.is_connected_tbl:
+            raise ValueError(f'self._t is not connected')
+        tbl = self._t.tbl
+        self._t.fill(*self._data_for_filling())
+        self._t.tbl = tbl
+        self._t.reload()
+        self._update_text_tbl()
+
+
+
+    def dialog_tbl(self,app_self, msg:str='',func_oform_tbl_t=None,styleSheet=MES_CSS,selection_from_tbl=False,
+                   SelectionMode:SelectionModes|None= SelectionModes.SingleSelection,
+                   selectionBehavior:SelectionBehaviors|None= SelectionBehaviors.SelectItems,
+                   fnc_check_select=None,addit_attr_check_select=None, fnc_post_processing=None,
+                   btn0_name="✔ Ввод", btn1_name="❌ Отмена", *args,
+                      disable_btn0=False,disable_btn1=False,load_summ=False,show_filtr=True,WindowTitle='Выбор варианта',
+                      style_icon='SP_MessageBoxInformation',
+                      print_hat=True,
+                      func_oform_filtr=None,load_links=False, conn_func_label_link=None,
+                      sortingEnabled=False,yesNoMode=False,
+                      save_column_sort_hh: bool = False,
+                      showFullScreen=False,
+                      showMaximized=False,fnc_drag_drop=None,property_in_rez=False,max_width_clms=200,fnc_dbl_clck=None,
+                      fnc_currentItemChanged=None,auto_type=False,
+                      page_manager:PageManager=None,
+                      decorate_dialog: typing.Callable[["Dialog_tbl"], None] = None,
+                      floating_btn_mngr:FloatingButtonManager=None,):
+
+        dict_or_list_user_data , aliases_header = self._data_for_filling()
+
+        not_standart_close = True if fnc_check_select else False
+
+        def func_oform_tbl(tbl):
+            t = TableContext(tbl)
+            self.connect_tbl(t)
+            self._update_text_tbl()
+            if func_oform_tbl_t:
+                func_oform_tbl_t(t)
+
+
+        rez =msgboxg_get_table(app_self,msg,None,btn0_name=btn0_name,btn1_name=btn1_name,
+                               func_validate = None,disable_btn0=disable_btn0,disable_btn1=disable_btn1,
+                               load_summ=load_summ,show_filtr=show_filtr,WindowTitle=WindowTitle,style_icon=style_icon,
+                               func_oform_tbl=func_oform_tbl,
+                               use_first_row_as_header=True,
+                               print_hat=print_hat,
+                                func_btn0 = fnc_check_select,
+                                selection_from_tbl = selection_from_tbl,
+                                ExtendedSelection = None,
+                                selectRows = None,
+                                func_oform_filtr = func_oform_filtr,
+                                load_links = load_links,
+                                conn_func_label_link = conn_func_label_link,
+                                styleSheet = styleSheet,
+                                parent_self = addit_attr_check_select,
+                                sortingEnabled = sortingEnabled,
+                                yesNoMode = yesNoMode,
+                                not_standart_close = not_standart_close,
+                                save_column_sort_hh = save_column_sort_hh,
+                                aliases_header = aliases_header,
+                                SelectionMode = SelectionMode,
+                                showFullScreen = showFullScreen,
+                                showMaximized = showMaximized,
+                                fnc_drag_drop = fnc_drag_drop,
+                                property_in_rez = property_in_rez,
+                                max_width_clms = max_width_clms,
+                                fnc_dbl_clck = fnc_dbl_clck,
+                                fnc_currentItemChanged = fnc_currentItemChanged,
+                                auto_type = auto_type,
+                                dict_or_list_user_data = dict_or_list_user_data,
+                                func_validate_t = fnc_post_processing,
+                                page_manager = page_manager,
+                                decorate_dialog = decorate_dialog,
+                                floating_btn_mngr = floating_btn_mngr,
+                                selectionBehavior = selectionBehavior,
+                               )
+
+
+        return rez
+        pass
+
+    def on_row_changed(self, elem: TS, name_field: str):
+        if self.is_object_space:
+            row_o = self.get_table_row(elem.uid)
+        else:
+            row_o = self.get_table_row(name_field)
+        if row_o is None:
+            return
+        tbl_field = name_field if self.is_object_space else self.template_mngr.TRANSPONE_VALUE_NAME
+        row_o.set_data(tbl_field, getattr(elem, name_field, None), display_formatter=elem.connect_manager_o._display_formatter)
+
+
+    def get_table_row(self,uid_or_name:str|int)->TableRow|None:
+        if not self.is_connected_tbl:
+            return
+        if self.uid_name is None:
+            return
+        if self.is_object_space:
+            return self._t.find_row({self.uid_name:uid_or_name},True,True)
+        else:
+            return self._t.find_row({self.template_mngr.TRANSPONE_NAME: uid_or_name}, True, True)
 
 class TableRow:
     UserRole = CustUserRoles.table
@@ -3062,15 +3576,81 @@ class TableRow:
     def is_hidden(self)->bool:
         return self.tbl.isRowHidden(self.i)
 
+    def add_combobox(self,name_field:str,data:TCComboBoxData,fnc_select_cmb,addit_data=None):
+        """
+
+        :param name_field:
+        :param data:
+        :param fnc_select_cmb:  def fnc_select_cmb(row_o:CQT.TableRow,name_field:str,tc_item:CQT.TCComboBoxItem,addit_data,*args):
+        :param addit_data:
+        :return:
+        """
+        def fnc_wrap(tc_item, i,j,addit_data):
+            name_field = self.ctx.name_by_idx(j)
+            fnc_select_cmb(self,name_field,tc_item,addit_data)
+
+        cmb =add_combobox('',
+                     self.tbl,
+                     self.i,
+                     self.nf[name_field],
+                     data.get_list_text(),
+                     data.first_void,
+                     fnc_wrap,
+                     False,
+                     None,
+                     data.get_list_tooltips(),
+                     data._list_itmes,
+                     True,
+                     None,
+                     addit_data,
+                     True)
+
+        cmb.blockSignals(True)
+        cmb.setCurrentIndex(data.current_item_idx)
+        cmb.blockSignals(False)
+
+
     def add_check_box(self,name_field:str, val=False, conn_func_checked_row_col='',  text:str= '', addit_data=None, enabled=True,
                   trisate=False,
                   **kwargs):
+        """
+
+        :param name_field:
+        :param val:
+        :param conn_func_checked_row_col: def fnc_check(val:bool,row:CQT.TableRow,name_field:str,addit_data,*args):
+        :param text:
+        :param addit_data:
+        :param enabled:
+        :param trisate:
+        :param kwargs:
+        :return:
+        """
+        def fnc_wrap(self,val,i,j):
+            name_field = self.ctx.name_by_idx(j)
+            conn_func_checked_row_col(val,self,name_field,addit_data)
+
         add_check_box(self.tbl,self.i,self.nf[name_field],trisate=trisate,val=val,
-                      conn_func_checked_row_col=conn_func_checked_row_col,
-                      self_obj=addit_data,
+                      conn_func_checked_row_col= fnc_wrap if conn_func_checked_row_col else '',
+                      self_obj=self,
                       enabled=enabled,
                       text=text,
                       )
+
+    def add_check_box_switcher(self,name_field:str,val=False,conn_func_switch='',addit_data=None,enabled=True):
+        """
+
+        :param name_field:
+        :param val:
+        :param conn_func_switch: def fnc_switch(val:bool,row:CQT.TableRow,name_field:str,addit_data,*args):
+        :param addit_data:
+        :param enabled:
+        :return:
+        """
+        def fnc_wrap(tbl,val,i,j):
+            name_field = self.ctx.name_by_idx(j)
+            conn_func_switch(val,self,name_field,addit_data)
+
+        add_check_box_switcher(self.tbl,self.i,self.nf[name_field],val,fnc_wrap if conn_func_switch else '',None,enabled)
 
     def set_color_background(self,r:int,g:int,b:int,a:int=255,col_name=None):
         if col_name is None:
@@ -3079,7 +3659,14 @@ class TableRow:
         else:
             set_color_wtab_c(self.tbl, self.i, self.nf[col_name], r, g, b, a)
 
-    def set_font_format(self, size: int = None, bold: bool = None,underline: bool = None,italic: bool = None,col_name=None):
+
+    def font(self,col_name=None)->QtGui.QFont:
+        item = self.item(col_name)
+        return item.font()
+
+    def set_font_format(self, size: int = None, bold: bool = None,underline: bool = None,italic: bool = None,
+                        col_name=None,
+                        strike_out:bool=None):
         if col_name is None:
             with QSignalBlocker(self.tbl):
                 for k, j in self.nf.items():
@@ -3093,10 +3680,12 @@ class TableRow:
                         font.setUnderline(underline)
                     if italic is not None:
                         font.setItalic(italic)
+                    if strike_out is not None:
+                        font.setStrikeOut(strike_out)
                     item.setFont(font)
-            self.tbl.setItemDelegate(FontDelegate(self.tbl))
+            #self.tbl.setItemDelegate(FontDelegate(self.tbl))# 24.11.2026 ломает цвет фона
         else:
-            font_cell_size_format(self.tbl,self.i,self.nf[col_name],size,bold,underline, italic)
+            font_cell_size_format(self.tbl,self.i,self.nf[col_name],size,bold,underline, italic,strike_out)
 
 
     def set_color_font(self,r:int,g:int,b:int,a:int=255,col_name=None):
@@ -3182,20 +3771,38 @@ class TableRow:
             return
         item.setText(str(value))
 
+    def set_data(self, col_name: str, value:Any, num_user_data:CustUserRoles|int=CustUserRoles.table, upd:bool=True,
+                 display_formatter:_TCDisplayFormatter|None = None):
+        self.set_value(col_name,value,True,num_user_data)
+        if upd:
+            self.upd_text_from_data(col_name,display_formatter=display_formatter)
+
     def set_value_into_cust_content(self,col_name: str,num_user_data:CustUserRoles|int=CustUserRoles.table):
         val = self.value(col_name)
         self.set_value(col_name,val,True,num_user_data)
 
 
+    def upd_text_from_data(self,col_name: str=None,display_formatter:_TCDisplayFormatter|None = None):
+        if col_name is None:
+            columns = self.nf.keys()
+        else:
+            columns = [col_name]
+        for col in columns:
+            data = self.value(col,get_cust_content=True)
+            if display_formatter is not None:
+                fnc_str = display_formatter.get_fnc_text_output(col,data)
+                val = fnc_str(data,self,col)
+                #print(f'tbl {id(self.tbl)} row:{self.i}, col:{col} - "{val}"')
+                fnc_oform = display_formatter.get_fnc_format_output(col,data)
+                fnc_oform(data,self,col)
+            else:
+                val = str(data)
+            self.set_value(col,val)
+
     def setToolTip(self, col_name: str, value):
         j = self._col_index(col_name)
         item = self.tbl.item(self.i, j)
         item.setToolTip(value)
-
-    def set_data(self, col_name: str, value, num:int=1):
-        j = self._col_index(col_name)
-        item = self.tbl.item(self.i, j)
-        setCustData(item,value,False,100+num)
 
     def data(self, col_name: str, num:int=1):
         j = self._col_index(col_name)
@@ -4955,7 +5562,8 @@ def font_size(obj, kol: int, size: int):
         obj.item(i, kol).setFont(font)
     obj.setItemDelegate(FontDelegate(obj))
 
-def font_cell_size_format(obj, i: int, j: int, size: int = None, bold: bool = None,underline: bool = None,italic: bool = None):
+def font_cell_size_format(obj, i: int, j: int, size: int = None, bold: bool = None,underline: bool = None,
+                          italic: bool = None,strike_out: bool = None):
 
     font = obj.item(i, j).font()
     if size is not None and size:
@@ -4966,6 +5574,8 @@ def font_cell_size_format(obj, i: int, j: int, size: int = None, bold: bool = No
         font.setUnderline(underline)
     if italic is not None:
         font.setItalic(italic)
+    if strike_out is not None:
+        font.setStrikeOut(strike_out)
     obj.item(i, j).setFont(font)
 
     #obj.setItemDelegate(FontDelegate(obj)) 23.03.2026 ломает цвет фона
@@ -5592,6 +6202,12 @@ def addline_w(item, i, j, slov):
     item.setCellWidget(i, j, line)
     return
 
+class ComboItemDelegate(QStyledItemDelegate):
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        size.setHeight(32)  # высота каждой строки
+        return size
+
 
 def add_table(item, i, j, spis_spiskov, set_editeble_col_nomera={}, visota = 10, show_horizontalHeader=True, show_verticalHeader=True):
     table = QtWidgets.QTableWidget()
@@ -5625,6 +6241,14 @@ def add_combobox(self = '', table = '', i=0, j=0, list=[], first_void=True,  con
     combo = QtWidgets.QComboBox()
     combo.wheelEvent = lambda event: None
     fl = False
+
+
+    combo.setItemDelegate(ComboItemDelegate(combo))
+
+    font = combo.font()
+    font.setPointSize(10)
+    combo.setFont(font)
+    combo.view().setFont(font)
 
     if conn_func != '':
         signal = combo.activated[str]
@@ -5786,7 +6410,7 @@ def add_check_box_switcher(table, i, j, val=False, conn_func_checked_row_col=Non
 
     # контейнер для центрирования
     row_height = table.rowHeight(i)
-    margin_top = max(0, ((row_height - 8 - switch.height()) // 2))
+    margin_top = max(0, ((row_height - 4 - switch.height()) // 2))
 
     cell_widget = QtWidgets.QWidget()
     layout = QtWidgets.QHBoxLayout(cell_widget)
@@ -6660,11 +7284,12 @@ def set_cell_editable(tbl, i, j, val:bool=True):
             if val:
                 # Устанавливаем флаги для редактируемости
                 cellinfo.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled | Qt.ItemIsEditable)
-                set_color_wtab_c(tbl, i, j, 250, 250, 250)  # Настроить цвет для редактируемой ячейки
+                set_color_wtab_c(tbl, i, j, *ThemeManager.editable_cell(tbl.palette()))  # Настроить цвет для редактируемой ячейки
+
             else:
                 # Убираем флаг редактирования, оставляя возможность выделения
                 cellinfo.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled)
-                set_color_wtab_c(tbl, i, j, 240, 240, 240)  # Настроить цвет для неизменяемой ячейки
+                set_color_wtab_c(tbl, i, j, *ThemeManager.readonly_cell(tbl.palette()))  # Настроить цвет для неизменяемой ячейки
 
         # Разблокируем сигналы после выполнения всех изменений
 
@@ -7184,40 +7809,6 @@ def fill_wtree_unique(tree: QtWidgets.QTreeWidget, list_dicts: list, expand: boo
                     tree.setColumnWidth(i, min_width)
 
 
-class SelectionModes(enum.Enum):
-    """
-                Число	Константа (SelectionMode)	Описание
-            0	    NoSelection	                Выделение запрещено
-            1	    SingleSelection	            Только один элемент (по умолчанию)
-            2	    MultiSelection	            Множественный выбор (Ctrl+ЛКМ, но без Shift)
-            3	    ExtendedSelection	        Расширенный выбор (как в проводнике — работает Shift и Ctrl)
-            4	    ContiguousSelection	        Только смежные элементы (работает Shift, но не Ctrl)
-    """
-    SingleSelection = ('SingleSelection',QTableWidget.SelectionMode.SingleSelection)
-    ExtendedSelection = ('ExtendedSelection',QTableWidget.SelectionMode.ExtendedSelection)
-    MultiSelection = ('MultiSelection',QTableWidget.SelectionMode.MultiSelection)
-    ContiguousSelection = ('ContiguousSelection',QTableWidget.SelectionMode.ContiguousSelection)
-    NoSelection = ('NoSelection',QTableWidget.SelectionMode.NoSelection)
-
-    def __init__(self, label: str, qt_enum):
-        self.label = label
-        self.obj = qt_enum
-
-    def __str__(self):
-        return self.label
-
-class SelectionBehaviors(enum.Enum):
-    SelectRows    = ('SelectRows',    QTableWidget.SelectionBehavior.SelectRows)
-    SelectItems   = ('SelectItems',   QTableWidget.SelectionBehavior.SelectItems)
-    SelectColumns = ('SelectColumns', QTableWidget.SelectionBehavior.SelectColumns)
-
-    def __init__(self, label: str, qt_enum):
-        self.label = label
-        self.obj = qt_enum
-
-    def __str__(self):
-        return self.label
-
 
 class FloatingButtonManager:
     def __init__(self, discuss_anchor_field_name:str,title_ui:str,discuss_user_field_name:str,
@@ -7399,7 +7990,7 @@ def _attach_floating_button(
     return btn
 
 
-def fill_wtabl(dict_or_list, object, set_editeble_col_nomera={}, ogr_maxshir_kol=200,
+def fill_wtabl(dict_or_list:list|None=None, object=None, set_editeble_col_nomera:set={}, ogr_maxshir_kol=200,
                  min_width_col=20, height_row=30, colorful_edit = True, auto_type=True,head_column:int = None,
                hide_head_column:bool=False,hide_head_rows:bool=False,StretchLastSection=True,select_last_row=False,
                list_column_widths:list=[],save_column_sort_hh: bool = False, StretchLastRow=False,
@@ -7409,6 +8000,8 @@ def fill_wtabl(dict_or_list, object, set_editeble_col_nomera={}, ogr_maxshir_kol
                fncContextMenu=None,aliases_header:dict=None,dict_or_list_user_data=None,font_size:int|None=None,
                aliases_vert_header:dict=None,modifier_user_data:int=101, lite_threshold: int = 50000,
                order_fields:list[str]|None = None, floating_btn_mngr:FloatingButtonManager|None = None):
+
+
     if floating_btn_mngr:
 
         _attach_floating_button(object,floating_btn_mngr)
@@ -7449,7 +8042,7 @@ def fill_wtabl(dict_or_list, object, set_editeble_col_nomera={}, ogr_maxshir_kol
     :return:
     """
     UNICUE_NONE = '_None'
-    is_lite = (len(dict_or_list) - 1) > lite_threshold  # авто-режим
+
     if isinstance(tbl_vidget,tuple):
         object_tbl = QtWidgets.QTableWidget()
         paret_item = object
@@ -7459,10 +8052,28 @@ def fill_wtabl(dict_or_list, object, set_editeble_col_nomera={}, ogr_maxshir_kol
     clear_tbl(object_tbl) # 30.05.2025 по задаче (100054932 )
     object_tbl.reset()
 
+    if font_size is None:
+        font_size = 9
+        ui_font_size = getattr(CFG.Config.user_config,'ui_font_size', {'Значение':'9'})
+        if ui_font_size:
+            font_size = int(ui_font_size['Значение'])
+        setCustData(object_tbl, font_size, modifier='font_size')
+
     #print(object_tbl.property('horizontal_header_section_moved_saver'))
 
     if dict_or_list == None or len(dict_or_list) == 0:
-        return
+        if dict_or_list_user_data is None or len(dict_or_list_user_data) == 0:
+            return
+        # ======================работа через дата ==========================================
+        if isinstance(dict_or_list_user_data[0],dict):
+            dict_or_list = [{k: '' for k in _} for _ in dict_or_list_user_data]
+        if isinstance(dict_or_list_user_data[0],list):
+            dict_or_list = ['' for _ in dict_or_list_user_data[1:]]
+            dict_or_list.insert(0,dict_or_list_user_data[0][:])
+        # ============================================================================
+
+    is_lite = (len(dict_or_list) - 1) > lite_threshold  # авто-режим
+
     with QSignalBlocker(object_tbl):
         with QSignalBlocker(object_tbl.horizontalHeader()):
         # if isinstance(object_tbl, QtWidgets.QTableWidget):
@@ -7593,6 +8204,7 @@ def fill_wtabl(dict_or_list, object, set_editeble_col_nomera={}, ogr_maxshir_kol
                                 cellinfo.setData(QtCore.Qt.DisplayRole, '')
                             else:
                                 cellinfo.setText(str(text))
+
 
 
 
@@ -8306,7 +8918,7 @@ def apply_app_font_size(size: int | None):
 
 def load_css(self, add_menu: bool = True):
     try:
-        theme_path =  F.sep().join([F.path_to_execut_file_c(), 'css'])
+        theme_path =  F.sep().join([F.path_to_caller_file_c(), 'css'])
         config_theme_path = theme_path + F.sep() + 'current_theme_name.txt'
         if 'css_theme' in self.USER_CONFIG.__dict__:
             theme = self.USER_CONFIG.css_theme['Значение']
@@ -8336,13 +8948,13 @@ def apply_css_theme(self,file_path_name):
 def select_theme(*args):
     self = args[0][0]
     path_file_name = args[0][1]
-    path = F.sep().join([F.path_to_execut_file_c(), 'css','current_theme_name.txt'])
+    path = F.sep().join([F.path_to_caller_file_c(), 'css','current_theme_name.txt'])
     F.save_file(path,path_file_name)
     print(f'CSS:{path} сохранен путь темы {path_file_name}')
     rez  = apply_css_theme(self,path_file_name)
     if rez == False:
         try:
-            F.delete_file_c(F.sep().join([F.path_to_execut_file_c(), 'css','current_theme_name.txt']))
+            F.delete_file_c(F.sep().join([F.path_to_caller_file_c(), 'css','current_theme_name.txt']))
         except:
             pass
 
@@ -8838,14 +9450,27 @@ def __fit_table_band_height(tblf, row_height, count_rows, editable):
     if editable:
         editor = QtWidgets.QLineEdit(tblf.viewport())
         editor.hide()
-        row_height = max(row_height, editor.sizeHint().height() + int(tblf.showGrid()))
+        grid_height = int(tblf.showGrid())
+        row_height = max(row_height, editor.sizeHint().height() + grid_height)
         editor.deleteLater()
 
     height = header_height + 2 * tblf.frameWidth()
     for row in range(min(count_rows, tblf.rowCount())):
-        if not tblf.isRowHidden(row):
+        if tblf.isRowHidden(row):
+            continue
+        if editable:
+            widgets = [tblf.cellWidget(row, col) for col in range(tblf.columnCount())
+                       if not tblf.isColumnHidden(col)]
+            combo_height = max((max(widget.sizeHint().height(), widget.minimumHeight()) + grid_height
+                               for widget in widgets if isinstance(widget, QtWidgets.QComboBox)), default=0)
+            tblf.setRowHeight(row, max(row_height, combo_height))
+            for widget in widgets:
+                label = getattr(widget, 'instance', None)
+                if isinstance(label, InteractiveLabelInstance):
+                    label._update_button_sizes()
+        else:
             tblf.setRowHeight(row, max(row_height, tblf.sizeHintForRow(row)))
-            height += tblf.rowHeight(row)
+        height += tblf.rowHeight(row)
 
     scrollbar = tblf.horizontalScrollBar()
     scroll_policy = tblf.horizontalScrollBarPolicy()
@@ -8877,10 +9502,13 @@ def _load_tbl(tbl:QtWidgets.QTableWidget,tblf:QtWidgets.QTableWidget,hidden_scro
                     return find_heigt_row_sub_tbl(sub_t)
             return row.heigt
         return 0
-    for i in range(tbl.rowCount()):
-        if tbl.rowHeight(i)>0:
-            non_zero_height = find_heigt_row_sub_tbl(tbl)
-            break
+    if editable:
+        tblf.setWordWrap(False)
+    else:
+        for i in range(tbl.rowCount()):
+            if tbl.rowHeight(i)>0:
+                non_zero_height = find_heigt_row_sub_tbl(tbl)
+                break
     if non_zero_height == 0:
         non_zero_height = 24
     #print(f"_load_tbl после find_height: {h_tbl.receivers(h_tbl.sectionResized)}")
@@ -9423,6 +10051,9 @@ class Dialog_tbl(QtWidgets.QDialog):  # диалоговое окно
         self.ui.lbl_text.setWordWrap(True)
 
         self.colorful_edit = True
+
+
+
         if isinstance(dict_or_list, QtWidgets.QTableWidget):
             list_usefull_rows = [_ for _ in range(dict_or_list.rowCount()) if not dict_or_list.isRowHidden(_)]
             tbl.setSortingEnabled(sortingEnabled)
@@ -9466,6 +10097,16 @@ class Dialog_tbl(QtWidgets.QDialog):  # диалоговое окно
             if FillHorizontalHeaderSort.is_mutable(dict_or_list): # 16.07.25
                 FillHorizontalHeaderSort(tbl)
         else:
+            if dict_or_list == None or len(dict_or_list) == 0:
+                if dict_or_list_user_data is None or len(dict_or_list_user_data) == 0:
+                    return
+                # ======================работа через дата ==========================================
+                if isinstance(dict_or_list_user_data[0], dict):
+                    dict_or_list = [{k: '' for k in _} for _ in dict_or_list_user_data]
+                if isinstance(dict_or_list_user_data[0], list):
+                    dict_or_list = ['' for _ in dict_or_list_user_data[1:]]
+                    dict_or_list.insert(0, dict_or_list_user_data[0][:])
+                # ============================================================================
             if not use_first_row_as_header and dict_or_list:
                 self.colorful_edit = False
                 if isinstance(dict_or_list[0], dict):
@@ -11211,6 +11852,7 @@ def msgboxg_get_table(self, msg, dict_or_list, btn0_name="✔ Ввод", btn1_na
         if property_in_rez:
             props = get_all_cust_properties(dialog_tbl.ui.tbl)
             return val, props
+        dialog_tbl.deleteLater()  # гарантирует, что после close() объект уйдёт из иерархии
         return val
 
     returnValue = dialog_tbl.exec()
@@ -11268,6 +11910,7 @@ def msgboxg_get_table_ok_inf(self, msg, dict_or_list, btn0_name="OK", btn1_name=
                             page_manager=page_manager,
                             decorate_dialog=decorate_dialog,floating_btn_mngr=floating_btn_mngr)
     returnValue = dialog_tbl.exec()
+    dialog_tbl.deleteLater()
     return
 
 
@@ -15257,6 +15900,7 @@ class InteractiveLabelInstance(QtCore.QObject):
             self.label.setAutoFillBackground(True)
             self.label.repaint()
         if self.config.add_pen_button:
+            pass#TODO: проверить 25.11.2026
             self.add_button(
                 txt_button='✏️',
                 tooltip='Редактировать',
@@ -15282,9 +15926,9 @@ class InteractiveLabelInstance(QtCore.QObject):
         invisible_brush = QtGui.QBrush(QtGui.QColor(0, 0, 0, 0))
         if is_table_colorful_edit(self.table):
             if is_cell_editable(self.table, item.row(), item.column()):
-                invisible_brush = QtGui.QBrush(QtGui.QColor(250, 250, 250, 0))
+                invisible_brush = QtGui.QBrush(QtGui.QColor(*ThemeManager.editable_cell(item.tableWidget().palette())))
             else:
-                invisible_brush = QtGui.QBrush(QtGui.QColor(235, 235, 235, 0))
+                invisible_brush = QtGui.QBrush(QtGui.QColor(*ThemeManager.readonly_cell(item.tableWidget().palette())))
         if isinstance(self.table, QtWidgets.QTreeWidget):
             invisible_brush = QtGui.QBrush(QtGui.QColor(0, 0, 0, 0))
             item.setForeground(self.column, invisible_brush)
@@ -15473,9 +16117,10 @@ class InteractiveLabelInstance(QtCore.QObject):
             self._update_img(img_path, btn)
         return btn
 
-    def set_text(self, lbl_text: str, update_sizes=False, update_item: bool = False, emit_item_changed: bool = True):
+    def set_text(self, lbl_text: str, update_sizes=False, update_item: bool = None, emit_item_changed: bool = True):
         lbl_text = '' if lbl_text is None else str(lbl_text)
-
+        if update_item is None:
+            update_item = self.config.update_item
         self.label.setText(lbl_text)
         self.full_text = lbl_text
         if update_item:

@@ -9123,7 +9123,7 @@ def statistics_frequency_nomenclature(self, nach:datetime.datetime, konec:dateti
         НачалоДействия: str
         ref: str
 
-        _DICT_ALIASES = {
+        DICT_ALIASES = {
             "НоменклатураКод": "НоменклатураКод",
             "НоменклатураНаименование": "НоменклатураНаименование",
             "НоменклатураВидНоменклатурыНаименование": "НоменклатураВидНоменклатурыНаименование",
@@ -9176,12 +9176,23 @@ def statistics_frequency_nomenclature(self, nach:datetime.datetime, konec:dateti
     data_erp = [SimpClsErp._from_dict(_) for _ in data_rez['data']]
     statistic_nomen:dict[str,StatNomen] = dict()
 
-    for it in data_erp:
-        if it.НоменклатураКод not in statistic_nomen:
-            statistic_nomen[it.НоменклатураКод] ={'Код':it.НоменклатураКод, 'Номенклатура':it.НоменклатураНаименование,
-                   'Вид номенклатуры':it.НоменклатураВидНоменклатурыНаименование, 'stat': StatNomen()}
-        statistic_nomen[it.НоменклатураКод]['stat'].reg(it.НачалоДействия,it.ref)
+    set_rs = set()
 
+
+
+    for it in data_erp:
+        fl_unique = False
+        if it.ref not in set_rs:
+            set_rs.add(it.ref)
+            fl_unique = True
+        if it.НоменклатураКод not in statistic_nomen:
+            statistic_nomen[it.НоменклатураКод] ={'Код':it.НоменклатураКод,
+                                            'Номенклатура':it.НоменклатураНаименование,
+                   'Вид номенклатуры':it.НоменклатураВидНоменклатурыНаименование,
+                                                  'stat': StatNomen(),'unique':0}
+        statistic_nomen[it.НоменклатураКод]['stat'].reg(it.НачалоДействия,it.ref)
+        if fl_unique:
+            statistic_nomen[it.НоменклатураКод]['unique']+=1
     rezult = []
 
     for code, it in statistic_nomen.items():
@@ -9189,7 +9200,7 @@ def statistics_frequency_nomenclature(self, nach:datetime.datetime, konec:dateti
         tmp_row = {'Код':code, 'Номенклатура':it['Номенклатура'],
                    'Вид номенклатуры':it['Вид номенклатуры'],
                    'Количество РС(ТКПа\n+ боевых), где\nвстречается':it['stat'].count_rs,
-                    'Год':it['stat'].years_str
+                    'Год':it['stat'].years_str,'Уникальных РС':it['unique']
         }
         rezult.append(tmp_row)
 
@@ -9465,7 +9476,7 @@ def bonds_zp_kpl(self:mywindow, data_nach, data_kon):
 
     def fnc_oform(tbl, *args):
         t = CQT.TableContext(tbl)
-        def fnc_to_passed(row:CQT.TableRow,val:bool,i,j,*args):
+        def fnc_to_passed(val:bool,row:CQT.TableRow,name_field:str,addit_data,*args):#val,self,name_field,addit_data
             row.set_value('passed',str(int(val)))
             bonds_zp_kpl.set_zk_passed(row.value('ЗаказКлиента_ref'),val)
 

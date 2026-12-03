@@ -914,7 +914,7 @@ class User_config(metaclass=SingletonMeta):  # noqa
                                             f"""SELECT "Имя" FROM places""",
                                             hat_c=False, one_column=True)
         orgnizations.insert(0, '')
-        path_files = F.sep().join([F.path_to_execut_file_c(), 'css'])
+        path_files = F.sep().join([F.path_to_caller_file_c(), 'css'])
 
         erp_bases = CSQ.custom_request_c(ProjectConfig().db_users,
                                          f"""SELECT name FROM "bases_ERP" where type_base = ?; """,
