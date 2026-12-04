@@ -236,20 +236,23 @@ class DbCacheCleaner:
 def fill_worker_history(full_update: bool = False):
     where = ''
     if not full_update:
-        period_date_format = '%Y-%m-%dT%H:%M:%S'
-        last_period = CSQ.custom_request_c(
-            db_users,
-            "SELECT Период FROM КадроваяИстория ORDER BY strftime('%Y-%m-%d %H:%M:%S', replace(Период, 'T', ' ')) DESC LIMIT 1",
-            one_column=True,
-            one=True,
-            hat_c=False
-        )# 2022-09-17T00:00:05
-        if not F.is_date(last_period, period_date_format):
-            logger.warning('Не корректная дата')
-            return
-        dt = F.strtodate(last_period, period_date_format)
-        str_date_1c = f"ДАТАВРЕМЯ({dt.strftime('%Y, %m, %d, %H, %M, %S')})"
-        where = f"ГДЕ КадроваяИсторияСотрудников.Период >= {str_date_1c}"
+        result = CSQ.custom_request_c(
+            db_users, 'SELECT MAX("Период") AS last_period FROM "КадроваяИстория"',
+            rez_dict=True, one=True,
+        )
+        if not isinstance(result, dict) or 'last_period' not in result:
+            logger.warning('Не удалось получить дату кадровой истории')
+            return False
+        last_period = result['last_period']
+        if last_period is not None:
+            try:
+                dt = datetime.fromisoformat(str(last_period))
+            except ValueError:
+                logger.warning('Некорректная дата кадровой истории')
+                return False
+            since = min(dt, datetime.now()) - timedelta(days=62)
+            str_date_1c = f"ДАТАВРЕМЯ({since.strftime('%Y, %m, %d, %H, %M, %S')})"
+            where = f"ГДЕ КадроваяИсторияСотрудников.Период >= {str_date_1c}"
     query = f"""
     ВЫБРАТЬ
         КадроваяИсторияСотрудников.Период КАК Период,
@@ -279,20 +282,23 @@ def fill_worker_history(full_update: bool = False):
         'Событие',
         'Период'
     )
-    keys = ','.join(fields_for_fill)
+    keys = ','.join(f'"{key}"' for key in fields_for_fill)
     quests = ','.join('?' for _ in fields_for_fill)
-    if code != 200 or not result_1c:
-        logger.warning('Некорректный ответ 1С')
-        return
+    if code != 200 or not isinstance(result_1c, dict) or not isinstance(result_1c.get('data'), list):
+        logger.warning('Некорректный ответ 1С по кадровой истории')
+        return False
 
     body = [[item[key] for key in fields_for_fill] for item in result_1c['data']]
+    if not body:
+        return True
 
     is_done = CSQ.custom_request_c(
         db_users,
-        f'INSERT INTO КадроваяИстория({keys}) VALUES({quests}) ON CONFLICT({keys}) DO NOTHING',
+        f'INSERT INTO "КадроваяИстория"({keys}) VALUES({quests}) ON CONFLICT({keys}) DO NOTHING',
         list_of_lists_c=body
     )
-    logger.info(f'Найдена {len(body)} новых записей. Статус insert: {is_done}')
+    logger.info(f'Получено {len(body)} записей кадровой истории. Статус insert: {is_done}')
+    return is_done is not False and is_done is not None
 
 
 @APIERP.ping_http_services_decorator
@@ -333,35 +339,59 @@ def fill_professions():
 	Должности.Наименование,
 	Должности.НаименованиеКраткое,
 	ШтатноеРасписание.Подразделение
+
+ОБЪЕДИНИТЬ
+
+ВЫБРАТЬ РАЗЛИЧНЫЕ
+    История.Организация,
+    УНИКАЛЬНЫЙИДЕНТИФИКАТОР(История.Должность),
+    История.Должность.Наименование,
+    История.Должность.НаименованиеКраткое,
+    История.Подразделение,
+    УНИКАЛЬНЫЙИДЕНТИФИКАТОР(История.Подразделение),
+    УНИКАЛЬНЫЙИДЕНТИФИКАТОР(История.Организация)
+ИЗ
+    РегистрСведений.КадроваяИсторияСотрудников КАК История
+ГДЕ
+    История.Должность <> ЗНАЧЕНИЕ(Справочник.Должности.ПустаяСсылка)
     """
-    organization_keys = CSQ.custom_request_c(db_naryad, "SELECT Организация_Key FROM places", one_column=True, hat_c=False)
+    organization_keys = CSQ.custom_request_c(db_naryad, 'SELECT "Организация_Key" FROM places', one_column=True, hat_c=False)
+    if not organization_keys:
+        return False
     unique_keys = ('Ref_Key', 'Организация_Key', 'Подразделение_Key')
     update_keys = ('НаименованиеКраткое', 'Наименование')
     fields_for_fill = (*unique_keys, *update_keys)
     code, result_1c = APIERP.get_wet_request(
         text=query,
     )
-    if code != 200 or not result_1c or not result_1c['data']:
-        return
-    keys = ','.join(fields_for_fill)
-    unique_keys_str = ','.join(unique_keys)
-    excluded = ','.join(f'{k} = excluded.{k}' for k in update_keys)
+    if code != 200 or not isinstance(result_1c, dict) or not isinstance(result_1c.get('data'), list):
+        logger.warning('Некорректный ответ 1С по должностям')
+        return False
+    keys = ','.join(f'"{key}"' for key in fields_for_fill)
+    unique_keys_str = ','.join(f'"{key}"' for key in unique_keys)
+    excluded = ','.join(f'"{key}" = excluded."{key}"' for key in update_keys)
     quests = ','.join('?' for _ in fields_for_fill)
 
-    body = [[item[key] for key in fields_for_fill]
-            for item in result_1c['data'] if item['Организация_Key'] in organization_keys]
+    body = {
+        tuple(item[key] for key in unique_keys): [item[key] for key in fields_for_fill]
+        for item in result_1c['data'] if item['Организация_Key'] in organization_keys and item['Наименование']
+    }
+    if not body:
+        logger.warning('1С не вернула должности для настроенных организаций')
+        return False
 
     query = f"""
-        INSERT INTO Должности({keys}) VALUES({quests}) 
+        INSERT INTO "Должности"({keys}) VALUES({quests})
         ON CONFLICT({unique_keys_str})
         DO UPDATE SET {excluded}
     """
     is_done = CSQ.custom_request_c(
         db_users,
         query,
-        list_of_lists_c=body
+        list_of_lists_c=list(body.values())
     )
     logger.info(f'Обновление таблицы "Должности" статус: {is_done}')
+    return is_done is not False and is_done is not None
 
 ## -- 24.06.2026
 
@@ -2574,6 +2604,7 @@ finish_day_o = FinishDay()
 while True:
     counter_timer += vrem
     counter_timer_middle += vrem
+    counter_timer_2h += vrem
     print(f'{F.now()} counter_mater: {counter_timer}/{count_reset}')
     print(f'{F.now()} counter_mater: {counter_timer_middle}/{count_reset_middle}')
 
@@ -2583,16 +2614,6 @@ while True:
 
     if counter_timer_middle >= count_reset_middle and (current_hour >= 23 or current_hour <= 6): #01.09.25
         counter_timer_middle = 0
-
-        try:
-            fill_worker_history()
-        except Exception as e:
-            logger.error('Ошибка обновления таблицы db_users.КадроваяИстория', exc_info=e)
-
-        try:
-            fill_professions()
-        except Exception as e:
-            logger.error('Ошибка обновления таблицы db_users.Должности', exc_info=e)
 
         try:
             instance = AutoBreaks()
@@ -2659,9 +2680,11 @@ while True:
                     update_podrazdeleniya()
                     update_employee_registr_states_from_1c()
                     update_emploee_to_db_from_1c(True)
+            history_ok = fill_worker_history()
+            professions_ok = fill_professions()
             if CALC_user_calendar:
                 with decorated_log('Синхронизация календарей user_calendar'):
-                    user_calendar.main()
+                    user_calendar.main(refresh_employee=bool(history_ok and professions_ok))
         except Exception as e:
             logger.error(f'Неудачная попытка обновления сотрудников', exc_info=e)
 

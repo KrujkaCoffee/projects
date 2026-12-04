@@ -1,4 +1,5 @@
 import sys
+from collections import defaultdict
 
 from project_cust_38.Cust_prod_calendar import ProdCalendar
 from project_cust_38 import dynamic_db_models as DDM
@@ -20,13 +21,6 @@ plecho = 15
 WEEK_STEP_DAYS = -7
 
 
-first_day_1 = F.date_add_days(F.now(''),WEEK_STEP_DAYS,'','').replace(day=1).date()
-
-
-months = [first_day_1]
-for i in range(1, plecho + 1):
-    months.append(F.add_months(first_day_1, i).date())
-calendar = ProdCalendar(locale='ru')
 
 def count_empl_by_workforce(tabel_workforce,date_str,count_rab_day,podr,DICT_PODRAZD):
     data_month = tabel_workforce[date_str]
@@ -561,44 +555,12 @@ def reload_tbl_empl_old(ima_table_empl, LIST_DICT_EMPLOYEE_FULL, res, dict_rab_v
 
 
 #++12.11.25
-def get_current_state_employee(fio: str, prof: str, ref_key: str):
-    where_prof = ''
-    if prof:
-        where_prof = f'AND "Должность" = {prof!r} '
-    return CSQ.custom_request_c(put_db, f"""
-        SELECT * FROM employee 
-        WHERE "ФИО" = {fio!r} {where_prof} AND "ID_ФизЛица" = {ref_key!r}
-        ORDER BY "Пномер" DESC LIMIT 1;
-    """, rez_dict=True, one=True)
-
-
-def reload_tbl_employee(ima_table_empl, LIST_DICT_EMPLOYEE_FULL, res, dict_rab_vrema):
-    from dateutil.relativedelta import relativedelta
-    USE_SINCHRON_FACT_TIME = False
-    list_erp_tabels = []
-    if 'mtdz' in ima_table_empl:
-        USE_SINCHRON_FACT_TIME = True
-
-    week_step = F.datetostr(F.date_add_days(F.now(''), WEEK_STEP_DAYS, '', ''), "mtdz_%Y_%m_01")
-    if USE_SINCHRON_FACT_TIME and (ima_table_empl == F.now("mtdz_%Y_%m_01") or week_step == ima_table_empl):
-        current_month = F.strtodate(ima_table_empl, "mtdz_%Y_%m_%d")
-        ПериодРегистрации = F.datetostr(F.strtodate(ima_table_empl, "mtdz_%Y_%m_%d"), "ДАТАВРЕМЯ(%Y, %m, %d)")
-        ПериодРегистрации_конец = F.datetostr(current_month + relativedelta(months=1), "ДАТАВРЕМЯ(%Y, %m, %d)")
-        ПериодРегистрации_str = F.datetostr(F.strtodate(ima_table_empl, "mtdz_%Y_%m_%d"), "%d.%m.%Y")
-        text = f"""
-       ВЫБРАТЬ
-           ТабельУчетаРабочегоВремениДанныеОВремени.Сотрудник.ФизическоеЛицо.Фамилия
-    + " "
-    + ТабельУчетаРабочегоВремениДанныеОВремени.Сотрудник.ФизическоеЛицо.Имя
-    + " "
-    + ВЫБОР
-        КОГДА ТабельУчетаРабочегоВремениДанныеОВремени.Сотрудник.ФизическоеЛицо.Отчество = ""
-        ТОГДА "_"
-        ИНАЧЕ ТабельУчетаРабочегоВремениДанныеОВремени.Сотрудник.ФизическоеЛицо.Отчество
-      КОНЕЦ КАК Сотрудник,
+def load_employee_attendance(month):
+    ПериодРегистрации = month.strftime('ДАТАВРЕМЯ(%Y, %m, %d)')
+    text = f"""
+ВЫБРАТЬ
     УНИКАЛЬНЫЙИДЕНТИФИКАТОР(ТабельУчетаРабочегоВремениДанныеОВремени.Сотрудник.ФизическоеЛицо.Ссылка) КАК Ref_Физлица,
     УНИКАЛЬНЫЙИДЕНТИФИКАТОР(ТабельУчетаРабочегоВремениДанныеОВремени.Сотрудник.Ссылка) КАК Ref,
-    ДанныеДляПодбора.Должность КАК ТекущаяДолжность,
     СУММА(ВЫБОР
             КОГДА ТабельУчетаРабочегоВремениДанныеОВремени.ВидВремени1.БуквенныйКод В ("Я", "Н", "РВ", "С")
                 ТОГДА ТабельУчетаРабочегоВремениДанныеОВремени.Часов1
@@ -756,137 +718,187 @@ def reload_tbl_employee(ima_table_empl, LIST_DICT_EMPLOYEE_FULL, res, dict_rab_v
         КОНЕЦ) КАК Часов31
 ИЗ
     Документ.ТабельУчетаРабочегоВремени.ДанныеОВремени КАК ТабельУчетаРабочегоВремениДанныеОВремени
-ЛЕВОЕ СОЕДИНЕНИЕ РегистрСведений.ДанныеДляПодбораСотрудников КАК ДанныеДляПодбора
-    ПО ДанныеДляПодбора.Сотрудник = ТабельУчетаРабочегоВремениДанныеОВремени.Сотрудник 
 ГДЕ
     (ВЫРАЗИТЬ(ТабельУчетаРабочегоВремениДанныеОВремени.Ссылка.Комментарий КАК СТРОКА(20))) = "Фактическая явка"
     И ТабельУчетаРабочегоВремениДанныеОВремени.Ссылка.ПериодРегистрации = {ПериодРегистрации}
-    И {ПериодРегистрации} BETWEEN ДанныеДляПодбора.Начало И ДанныеДляПодбора.Окончание
-
 СГРУППИРОВАТЬ ПО
-    ТабельУчетаРабочегоВремениДанныеОВремени.Сотрудник.Наименование,
     ТабельУчетаРабочегоВремениДанныеОВремени.Сотрудник.Ссылка,
-    ТабельУчетаРабочегоВремениДанныеОВремени.Сотрудник.ФизическоеЛицо.Ссылка,
-    ДанныеДляПодбора.Должность
-
+    ТабельУчетаРабочегоВремениДанныеОВремени.Сотрудник.ФизическоеЛицо.Ссылка
     """
+    code, response = APIERP.get_wet_request(text=text)
+    if code != 200 or not isinstance(response, dict) or not isinstance(response.get('data'), list):
+        print(f'[user_calendar] Не получен табель 1С за {month:%Y-%m}')
+        return None
+    return response['data']
 
-        key, result_req = APIERP.get_wet_request(text=text)
-        if key != 200:
-            print(f'[reload_tbl_employee]Ошибка получения данных из ЕРП')
+
+def load_employee_history(organizations):
+    org_keys = [organization.Организация_Key for organization in organizations if organization.Организация_Key]
+    if not org_keys:
+        return []
+    query = f"""
+        SELECT h."ФизическоеЛицо_Key", h."Сотрудник_Key", h."Организация_Key",
+               h."Период", h."Событие", p."Наименование" AS "ФИО",
+               j."Наименование" AS "Должность"
+        FROM "КадроваяИстория" h
+        LEFT JOIN "ФизическиеЛица" p ON p."ФизическоеЛицо_Key" = h."ФизическоеЛицо_Key"
+        LEFT JOIN "Должности" j ON j."Ref_Key" = h."Должность_Key"
+            AND j."Организация_Key" = h."Организация_Key" AND j."Подразделение_Key" = h."Подразделение_Key"
+        WHERE h."Организация_Key" IN ({CSQ.questions_for_mask(org_keys)})
+          AND h."Событие" <> 'Неподтвержденные данные'
+        ORDER BY h."Период", h.id
+    """
+    return CSQ.custom_request_c(put_db, query, rez_dict=True, list_of_lists_c=[org_keys])
+
+
+def employee_month_positions(history, days):
+    known = defaultdict(set)
+    events = defaultdict(list)
+    for row in history:
+        person = row['ФизическоеЛицо_Key']
+        contract = row['Сотрудник_Key']
+        fio = (row['ФИО'] or '').strip()
+        profession = (row['Должность'] or '').strip()
+        label = ' '.join(f'{fio} {profession}'.split()) if fio and profession else None
+        if label:
+            known[label].add(person)
+        if person and contract:
+            day = datetime.date.fromisoformat(str(row['Период'])[:10])
+            if day <= days[-1]:
+                events[person, contract].append((day, label, row['Событие'] == 'Увольнение', row['Организация_Key']))
+
+    positions = defaultdict(set)
+    slots = {}
+    fired = set()
+    active_at_end = set()
+    for key, records in events.items():
+        if len({record[3] for record in records}) != 1:
+            continue
+        state = None
+        slots[key] = {}
+        index = 0
+        for day in days:
+            while index < len(records) and records[index][0] <= day:
+                state = records[index]
+                index += 1
+                event_day, label, dismissed, _ = state
+                if event_day == day and label:
+                    positions[label].add(key)
+                    if dismissed:
+                        fired.add(label)
+            if state is None:
+                continue
+            event_day, label, dismissed, _ = state
+            if label and (not dismissed or event_day == day):
+                positions[label].add(key)
+                slots[key][day] = label
+                if not dismissed and day == days[-1]:
+                    active_at_end.add(label)
+    return known, positions, slots, fired - active_at_end
+
+
+def reload_tbl_employee(ima_table_empl, history, res, today):
+    days = sorted(datetime.date.fromisoformat(day.replace('.', '-')) for day in res)
+    columns = [day.strftime('d_%Y_%m_%d') for day in days]
+    known, positions, slots, fired = employee_month_positions(history, days)
+    sync_fact = days[0] <= today
+    raw_attendance = load_employee_attendance(days[0]) if sync_fact else []
+    confirmed = set()
+    incomplete = set()
+    totals = defaultdict(lambda: [0] * len(days))
+    for item in raw_attendance or []:
+        key = (item.get('Ref_Физлица'), item.get('Ref'))
+        hours = [item.get(f'Часов{day.day}') for day in days]
+        dates = slots.get(key, {})
+        if key in confirmed or any(not isinstance(value, (int, float)) or
+                                   (value != 0 and not dates.get(day)) for day, value in zip(days, hours)):
+            incomplete.add(key)
+            continue
+        confirmed.add(key)
+        for i, (day, value) in enumerate(zip(days, hours)):
+            if day in dates:
+                totals[dates[day]][i] += value
+    confirmed.difference_update(incomplete)
+
+    stored = CSQ.custom_request_c(put_db, f'''
+        SELECT * FROM "{ima_table_empl}" WHERE "Пномер" > 2 ORDER BY "Пномер"
+    ''', rez_dict=True)
+    if not isinstance(stored, list):
+        print(f'[user_calendar] Не прочитан {ima_table_empl}')
+        return
+    by_label = defaultdict(list)
+    for row in stored:
+        by_label[' '.join((row['ФИО'] or '').split())].append(row)
+
+    def is_empty(row):
+        return row['Примечание'] in (None, '', 'Увольнение') and all(row[name] in (None, 0) for name in columns)
+
+    report = []
+    to_delete = []
+    conflicts = 0
+    add_rows = []
+    updates = []
+    for label, contracts in positions.items():
+        rows = by_label.get(label, [])
+        used = [row for row in rows if not is_empty(row)]
+        if len(known[label]) != 1 or len(used) > 1:
+            conflicts += 1
+            continue
+        note = 'Увольнение' if label in fired else ''
+        hours = totals[label] if contracts <= confirmed else None
+        if not rows:
+            add_rows.append([label, note, *(hours if hours is not None else [0] * len(days)), label])
+            continue
+
+        keep = (used or rows)[0]
+        changes = {name: value for name, value in zip(columns, hours or []) if keep[name] != value}
+        old_note = keep['Примечание']
+        update_note = old_note in (None, '', 'Увольнение') and old_note != note
+        if changes or update_note:
+            updates.append([*[changes.get(name) for name in columns], note, keep['Пномер'], keep['ФИО']])
+            for name, value in changes.items():
+                report.append({'Сотрудник': label, 'Дата': name[2:], 'Время было / стало': f'{keep[name]} / {value}'})
+        to_delete.extend(row for row in rows if row['Пномер'] != keep['Пномер'] and is_empty(row))
+
+    if add_rows:
+        fields = ', '.join(f'"{name}"' for name in columns)
+        values = CSQ.questions_for_mask(['ФИО', 'Примечание', *columns])
+        done = CSQ.custom_request_c(put_db, f'''
+            INSERT INTO "{ima_table_empl}" ("ФИО", "Примечание", {fields})
+            SELECT {values} WHERE NOT EXISTS (SELECT 1 FROM "{ima_table_empl}" WHERE "Пномер" > 2 AND "ФИО" = ?)
+        ''', list_of_lists_c=add_rows)
+        if done is False or done is None:
+            print(f'[user_calendar] Новые строки {ima_table_empl} не добавлены')
             return
-        if not result_req['data']:
-            print(f'[reload_tbl_employee]Табели Факт. явки за  {ПериодРегистрации_str} пуст')
+    if updates:
+        assignments = ', '.join(f'"{name}" = COALESCE(?, "{name}")' for name in columns)
+        done = CSQ.custom_request_c(put_db, f'''
+            UPDATE "{ima_table_empl}" SET {assignments},
+                "Примечание" = CASE WHEN COALESCE("Примечание", '') IN ('', 'Увольнение')
+                                    THEN ? ELSE "Примечание" END
+            WHERE "Пномер" = ? AND "ФИО" = ?
+        ''', list_of_lists_c=updates)
+        if done is False or done is None:
+            print(f'[user_calendar] Значения {ima_table_empl} не обновлены')
             return
-        else:
-            list_erp_tabels = result_req['data']
+    if not sync_fact or (raw_attendance and not incomplete):
+        for label in known.keys() - positions.keys():
+            if len(known[label]) == 1:
+                to_delete.extend(row for row in by_label.get(label, []) if is_empty(row))
+    if to_delete:
+        empty_days = ' AND '.join(f'COALESCE("{name}", 0) = 0' for name in columns)
+        CSQ.custom_request_c(put_db, f'''
+            DELETE FROM "{ima_table_empl}"
+            WHERE "Пномер" = ? AND "Пномер" > 2 AND "ФИО" = ?
+              AND COALESCE("Примечание", '') IN ('', 'Увольнение') AND {empty_days}
+        ''', list_of_lists_c=[[row['Пномер'], row['ФИО']] for row in to_delete])
+    if incomplete or conflicts:
+        print(f'[user_calendar] {ima_table_empl}: неполных назначений 1С {len(incomplete)}, конфликтных строк {conflicts}')
+    # if report:
+    #     CB24.B24Sender().send_msg_table_by_action(
+    #         action='Корректировки данных', title='Обновление табеля МЕС', tbl=report,
+    #     )
 
-    def calc_summ_time(fio: str, day: str) -> int | float:
-        summ = 0
-        name_field_erp = F.datetostr(F.strtodate(day, "d_%Y_%m_%d"), "Часов%#d")
-        for item in list_erp_tabels:
-            if item['Сотрудник'] == fio:
-                for erp_day, erp_val_item in item.items():
-                    if erp_day == name_field_erp:
-                        summ += erp_val_item
-
-        return summ
-    custom_request_c = f"""SELECT * FROM "{ima_table_empl}" WHERE "Пномер" > 2 and "ФИО" != '';"""
-    list_from_scedule_month = CSQ.custom_request_c(put_db, custom_request_c, rez_dict=True)
-    list_to_add_scedule = []
-    print(f'    Обновление времени {ima_table_empl} ')
-    used_indexes = set()
-
-    messages = []
-    cache_employee=Data_cls.CACHE_EMPLOYEE
-    for item_erp in list_erp_tabels:
-        is_finded = False
-        fio = item_erp['Сотрудник'].strip()
-        phys_ref = item_erp['Ref_Физлица'].strip()
-        prof = item_erp['ТекущаяДолжность'].strip()
-        employee_key = (fio, phys_ref, prof)
-        if employee_key in cache_employee:
-            current_state = cache_employee[employee_key]
-        else:
-            current_state = get_current_state_employee(fio, prof, phys_ref)
-            cache_employee[employee_key] = current_state
-            prof = current_state['Должность'] if not prof else prof
-        if current_state == False:
-            print(f'[reload_tbl_employee]Прогрузка {ima_table_empl} была прервана из-за некорректного ответа БД')
-            return
-
-        for idx, item_scedule in enumerate(list_from_scedule_month):
-            if item_scedule['ФИО'] == f"{fio} {prof}":
-                comment = ""
-                if current_state['Статус'] == 'Увольнение':
-                    comment = "Увольнение"
-
-                is_finded = True
-                used_indexes.add(idx)
-                for day, val in item_scedule.items():
-                    if 'd_' in day:
-                        erp_val = calc_summ_time(item_erp['Сотрудник'], day)
-                        Пномер = item_scedule['Пномер']
-                        if erp_val != val or (item_scedule['Примечание'] != comment):
-                            CSQ.custom_request_c(
-                                put_db,
-                                f"""UPDATE "{ima_table_empl}" 
-                                SET {day} = {erp_val}, "Примечание" = {comment!r} 
-                                WHERE "Пномер" = {Пномер};""")
-                            if erp_val != val:
-                                messages.append({
-                                    'Сотрудник': ' '.join(item_scedule['ФИО'].split(' ')[:3]),
-                                    'Комментарий было/стало': f"{item_scedule['Примечание']} / {comment}",
-                                    'Время было / стало': f"{val} / {erp_val}",
-                                })
-
-                            print(
-                                f"        {item_erp['Сотрудник']}   {item_erp['ТекущаяДолжность']}    {F.datetostr(F.strtodate(day, 'd_%Y_%m_%d'), '%d.%m.%Y')},  было {val} / стало {erp_val} час.")
-        if not is_finded:
-            strok = [f"{fio} {prof}", '']
-            tek_dat = F.now('')
-            if current_state['ДатаИзмененияДолжности'] != '':
-                tek_dat = F.strtodate(current_state['ДатаИзмененияДолжности'], "%Y-%m-%d")
-            for i in res:
-                if F.strtodate(i, "%Y.%m.%d") <= tek_dat:
-                    strok.append(0)
-                else:
-                    if res[i].value == 1:
-                        strok.append(0)
-                    else:
-                        norma = 8
-                        if fio in dict_rab_vrema:
-                            norma = dict_rab_vrema[fio]
-                        strok.append(norma)
-            list_to_add_scedule.append(strok)
-    for idx, item_scedule in enumerate(list_from_scedule_month):
-        if list_erp_tabels:
-            if idx not in used_indexes:
-                fields_to_update = {}
-                if item_scedule['Примечание'] != 'Увольнение':
-                    fields_to_update = {'Примечание': 'Увольнение'}
-                pk = item_scedule['Пномер']
-                for key, val in item_scedule.items():
-                    if F.is_date(key, 'd_%Y_%m_%d'):
-                        if item_scedule[key] != 0:
-                            fields_to_update[key] = 0
-                if fields_to_update:
-                    fields = ','.join(f' "{key}" = {val!r}' for key, val in fields_to_update.items())
-                    CSQ.custom_request_c(
-                        CFG.Config.project.db_users,
-                        f'UPDATE "{ima_table_empl}" SET {fields} WHERE "Пномер" = {pk}')
-    if messages:
-        sender = CB24.B24Sender()
-        sender.send_msg_table_by_action(
-            action='Корректировки данных',
-            title='Обновление табеля МЕС',
-            tbl=messages)
-    if len(list_to_add_scedule)>0:
-        CSQ.add_line_into_db_sql_c(put_db, ima_table_empl, list_to_add_scedule)
-    print(f'        delete duplicaters')
-    delete_duplicates(put_db,ima_table_empl,'ФИО')
-    return
-#--12.11.25
 
 def delete_duplicates(put_db, tbl,name_row):
     CSQ.custom_request_c(put_db,f"""DELETE FROM "{tbl}" 
@@ -1039,13 +1051,35 @@ def reload_jurnal_kplan(dict_podr, res, ima_table_jurnal_kplan,spis_empl,DICT_PO
 
 
 
-def check_empl(ima_table_empl,LIST_DICT_EMPLOYEE_FULL,res,dict_rab_vrema):
-    if ima_table_empl not in CSQ.get_list_of_tables_c(put_db):
-        add_tbl_empl(LIST_DICT_EMPLOYEE_FULL, res, ima_table_empl,dict_rab_vrema)
-    else:
-        print(f'    {ima_table_empl} на месте')
-        print(f'     обновление')
-        reload_tbl_employee(ima_table_empl, LIST_DICT_EMPLOYEE_FULL, res,dict_rab_vrema) #12.11.25
+def check_empl(ima_table_empl, history, res, today):
+    if not history:
+        return
+    days = sorted(res)
+    columns = [f'd_{day.replace(".", "_")}' for day in days]
+    fields = ', '.join(f'"{name}"' for name in columns)
+    types = ', '.join(f'"{name}" REAL' for name in columns)
+    schema = f'''
+        CREATE TABLE IF NOT EXISTS "{ima_table_empl}" (
+            "Пномер" {{primary_key}}, "ФИО" TEXT, "Примечание" TEXT, {types}
+        )
+    '''
+    query = CSQ.SqlQuery(
+        sqlite=schema.format(primary_key='INTEGER PRIMARY KEY AUTOINCREMENT'),
+        postgres=schema.format(primary_key='BIGINT GENERATED BY DEFAULT AS IDENTITY (START WITH 3) PRIMARY KEY'),
+    )
+    done = CSQ.custom_request_c(put_db, query)
+    if done is False or done is None:
+        return
+    done = CSQ.custom_request_c(put_db, f'''
+        INSERT INTO "{ima_table_empl}" ("Пномер", "ФИО", "Примечание", {fields})
+        VALUES ({CSQ.questions_for_mask(['Пномер', 'ФИО', 'Примечание', *columns])})
+        ON CONFLICT("Пномер") DO NOTHING
+    ''', list_of_lists_c=[
+        [1, '', 'Выходные', *[res[day].value for day in days]],
+        [2, 'ФИО', 'День недели', *[F.strtodate(day, '%Y.%m.%d').weekday() + 1 for day in days]],
+    ])
+    if done is not False and done is not None:
+        reload_tbl_employee(ima_table_empl, history, res, today)
 
 def check_eq(ima_table_eq, row_equip, res):
     if ima_table_eq not in CSQ.get_list_of_tables_c(put_db):
@@ -1119,14 +1153,20 @@ def get_dict_prof_vid(db_users):
     return DICT_PROFESSIONS,DICT_VID_RABOT
 
 
-class Data_cls():
-    CACHE_EMPLOYEE:dict|None = None
-
-
-def main():
+def main(refresh_employee=True):
+    calendar = ProdCalendar(locale='ru')
     print('==================================')
     print('Проверка производственного календаря...')
-    organizations = DDM.Places.object_manager.all()
+    organizations = list(DDM.Places.object_manager.all())
+    today = F.now('').date()
+    first_month = (today + datetime.timedelta(days=WEEK_STEP_DAYS)).replace(day=1)
+    months = [first_month] + [F.add_months(first_month, i).date() for i in range(1, plecho + 1)]
+    history = load_employee_history(organizations) if refresh_employee else None
+    if history:
+        for month in months:
+            check_empl(month.strftime('mtdz_%Y_%m_01'), history, calendar.month(month), today)
+    return
+
     spis_empl_live = CSQ.custom_request_c(put_db, """SELECT * FROM employee WHERE "Статус" = 'Работа';""")
 
     query = f"""SELECT Кол_во, Пномер, '' AS Прим FROM equipment"""
@@ -1139,22 +1179,10 @@ def main():
     DICT_PROFESSIONS, DICT_VID_RABOT = get_dict_prof_vid(put_db)
 
     for organization in organizations: # type: DDM.Places
-        LIST_DICT_EMPLOYEE_FULL = CMS.list_emploee_full_with_del(put_db, org_name=organization.Имя)
-
-        spis_rab_mesta = CMS.DICT_RC_TBL(CFG.Config.project.db_users)
-        dict_rab_vrema = dict()
-        for  i in range(len(spis_rab_mesta)):
-            dict_rab_vrema[spis_rab_mesta[i]['ФИО_1см']] = delta_time(spis_rab_mesta[i]["Время_начала_1"],spis_rab_mesta[i]["Время_конца_1"])
-            dict_rab_vrema[spis_rab_mesta[i]['ФИО_2см']] = delta_time(spis_rab_mesta[i]["Время_начала_2"],
-                                                                      spis_rab_mesta[i]["Время_конца_2"])
-            dict_rab_vrema[spis_rab_mesta[i]['ФИО_3см']] = delta_time(spis_rab_mesta[i]["Время_начала_3"],
-                                                                      spis_rab_mesta[i]["Время_конца_3"])
         tabel_workforce = CMS.load_tabel_workforce(db_kplan,DICT_PROFESSIONS, DICT_VID_RABOT,'name',
                                                    poki=organization.poki)
         fl_dirty = False
-        Data_cls.CACHE_EMPLOYEE = {(_['ФИО'], _['ID_ФизЛица'], _['Должность']): _ for _ in LIST_DICT_EMPLOYEE_FULL}
         for m in months:
-            ima_table_empl_tdz = 'mtdz_' + str(m).replace('-', '_')
             ima_table_eq = 'eq_' + str(m).replace('-', '_')
             ima_table_rm = 'rm_' + str(m).replace('-', '_')
             ima_table_jur_tdz = 'jurnaltdz_' + str(m).replace('-', '_')
@@ -1168,7 +1196,6 @@ def main():
                                month_str, tabel_workforce)
             if dirty:
                 fl_dirty = True
-            check_empl(ima_table_empl_tdz, LIST_DICT_EMPLOYEE_FULL, calendar_dict, dict_rab_vrema)
             check_eq(ima_table_eq, row_equip, calendar_dict)
             check_rm(ima_table_rm, row_rm, calendar_dict)
             check_jurnaltdz(ima_table_jur_tdz, calendar_dict)
