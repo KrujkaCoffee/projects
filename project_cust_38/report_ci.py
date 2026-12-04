@@ -7904,7 +7904,7 @@ def diver_trdz_1c_mes(self, data_nach, data_kon, podrazd='-', *args):
     return rez_jur, fnc_oform
 
 def _labor_costs_staff(self, day: datetime.date):
-    next_day = (day + timedelta(hours=23, minutes=59)).isoformat()
+    next_day = (day + timedelta(days=1)).isoformat()
     query = """
         WITH contracts AS (
             SELECT h.*, ROW_NUMBER() OVER (
@@ -7917,14 +7917,15 @@ def _labor_costs_staff(self, day: datetime.date):
         ), staff AS (
             SELECT c.*, ROW_NUMBER() OVER (
                 PARTITION BY c."ФизическоеЛицо_Key"
-                ORDER BY c."Период" DESC, c.id DESC
+                ORDER BY CASE WHEN c."Событие" = 'Увольнение' THEN 1 ELSE 0 END,
+                         c."Период" DESC, c.id DESC
             ) AS staff_rank
             FROM contracts c
-            WHERE c.contract_rank = 1 
+            WHERE c.contract_rank = 1
         )
         SELECT p."Наименование" AS "ФИО", s."ФизическоеЛицо_Key" AS "ID_ФизЛица",
                d."Наименование" AS "Подразделение", d."Подразделение_Key",
-               COALESCE(j."Наименование", '') AS "Должность"
+               COALESCE(j."Наименование", '') AS "Должность", s."Событие"
         FROM staff s
         INNER JOIN "ФизическиеЛица" p ON p."ФизическоеЛицо_Key" = s."ФизическоеЛицо_Key"
          JOIN "Подразделения" d ON d."Подразделение_Key" = s."Подразделение_Key"
@@ -8013,10 +8014,10 @@ def trudozatraty(self, data_nach, data_kon, podrazd='-', *args, podrazd_key=None
         SELECT "ФИО", "{name_column}" AS "Часы"
         FROM "{name_table}" WHERE "Пномер" > 2
     ''', rez_dict=True)
-    names = {row['ФИО'] for row in staff}
+    names = {' '.join(row['ФИО'].split()) for row in staff}
     minutes_by_name = defaultdict(int)
     for row in tabel or []:
-        name = (row['ФИО'] or '').strip()
+        name = ' '.join((row['ФИО'] or '').split())
         while name and name not in names:
             name = name.rpartition(' ')[0].rstrip()
         if name and F.is_numeric(row['Часы']):
@@ -8028,7 +8029,7 @@ def trudozatraty(self, data_nach, data_kon, podrazd='-', *args, podrazd_key=None
     rez = []
     for user in staff:
         fio = user['ФИО']
-        minyt = minutes_by_name.get(fio, 'Не найден')
+        minyt = minutes_by_name.get(' '.join(fio.split()), 'Не найден')
         current_user = self.DICT_EMPLOEE_FULL_WITH_DEL.get(fio, {})
         mode = ''
         if current_user.get('ID_ФизЛица') == user['ID_ФизЛица'] and current_user.get('Компания') == self.place.Имя:
@@ -8050,7 +8051,9 @@ def trudozatraty(self, data_nach, data_kon, podrazd='-', *args, podrazd_key=None
             if norm > 0:
                 erp_min = work['Минут_выгружено_ЕРП'] or 0
                 erp_text = f'{erp_min}({round(erp_min / norm * 100)}%)'
-        rez.append({'': CEMOJ.EmojiMain.ПерсоналРоли.active.symbol,
+        roles = CEMOJ.EmojiMain.ПерсоналРоли
+        state = roles.fired if user['Событие'] == 'Увольнение' else roles.active
+        rez.append({'': state.symbol,
                     'ФИО': fio,
                     'Должность': user['Должность'],
                     'Подразделение': user['Подразделение'],
