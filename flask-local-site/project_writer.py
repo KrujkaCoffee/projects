@@ -51,9 +51,14 @@ class ProjectWriter:
         for napr, rows in data.items():
             if hat_c is None:
                 hat_c = rows[0]
-            result.extend([elem.lstrip("'").lstrip("`") for elem in row] for row in rows[1:])
+            result.extend([self.normalize_cell(elem) for elem in row] for row in rows[1:])
         result.insert(0, hat_c)
         return result
+
+    def normalize_cell(self, elem):
+        if elem is None:
+            return ''
+        return elem.lstrip("'").lstrip("`")
 
     def write_rows(self):
         logging.info('Запись данных в excel')
