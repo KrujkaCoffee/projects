@@ -8053,11 +8053,12 @@ def fill_wtabl(dict_or_list:list|None=None, object=None, set_editeble_col_nomera
     object_tbl.reset()
 
     if font_size is None:
-        font_size = 9
-        ui_font_size = getattr(CFG.Config.user_config,'ui_font_size', {'Значение':'9'})
+        ui_font_size = getattr(CFG.Config.user_config,'ui_font_size', None)
         if ui_font_size:
-            font_size = int(ui_font_size['Значение'])
-        setCustData(object_tbl, font_size, modifier='font_size')
+            size = ui_font_size.get('Значение')
+            if size != ui_font_size.get('Default_val') and size in ui_font_size.get('list', ()):
+                font_size = int(size)
+    setCustData(object_tbl, font_size, modifier='font_size')
 
     #print(object_tbl.property('horizontal_header_section_moved_saver'))
 
@@ -13026,7 +13027,7 @@ def apply_filtr_c(self, tblf, tbl,save_data=True,get_dict_by_fild:None|str=None)
             dinamyc_keys = ('now','сегодня')
             struck_save = dict()
             filtr = list_from_wtabl_c(tblf)
-            if not len(filtr[0]):
+            if not filtr or not filtr[0]:
                 return
             for j in range(len(filtr[0])):
                 filtr_word = filtr[0][j].strip()

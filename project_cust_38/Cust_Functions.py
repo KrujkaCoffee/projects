@@ -724,6 +724,11 @@ class _SimpMeta(_SubscribeChangeMngr,SimpleNamespace, metaclass=_Meta):#моде
             f"attrs={len(vars(self))})"
         )
 
+    def __hash__(self) -> int:
+        if self.uid is None:
+            raise TypeError(f"{type(self).__name__} не задан uuid")
+        return hash(self.uid)
+
     @classmethod
     def ALIASES(cls)->dict[str,str]:
         return cls.DICT_ALIASES.to_alias_map()
@@ -751,9 +756,14 @@ class _SimpMeta(_SubscribeChangeMngr,SimpleNamespace, metaclass=_Meta):#моде
             if explicit is not None:
                 return explicit
         # 2) из DICT_ALIASES (свой или унаследованный — через обычный lookup)
-        return cls.DICT_ALIASES.resolve_uid_name(default=cls._DEFAULT_UID_ATTR_NAME)
 
-
+        uid = cls.DICT_ALIASES.resolve_uid_name(cls._DEFAULT_UID_ATTR_NAME)
+        # 3) fallback: гарантируем, что uid есть в DICT_ALIASES (скрытый)
+        if uid not in cls.DICT_ALIASES:
+            cls.DICT_ALIASES[uid] = AttrInfo(
+                alias=uid, name=uid, is_uid=True, visible=False
+            )
+        return uid
     def _________________INNER_____________():pass
 
     @classmethod
@@ -2725,7 +2735,7 @@ def grouping_list_dicts(data: list[dict]|list[_SimpMeta], keys:str|list[str], re
             deduped = []
             for it in items:
                 it_tmp = it.to_dict() if not fl_dict else it
-                fingerprint = frozenset(it_tmp.items())  # все значения хэшируемые
+                fingerprint = frozenset((k, v) for k, v in it_tmp.items() if not str(k).startswith('_'))  # все значения хэшируемые
                 if fingerprint not in seen:
                     seen.add(fingerprint)
                     deduped.append(it)

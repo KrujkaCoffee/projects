@@ -905,6 +905,7 @@ def app_profile_settings():
 
 
 class User_config(metaclass=SingletonMeta):  # noqa
+    UI_FONT_SIZE_DEFAULT_NAME = 'По умолчанию'
     def __init__(self, common_config: ProjectConfig = None):
         self.common_config = common_config  # 18.07.25
         self.window_app = None
@@ -976,9 +977,9 @@ class User_config(metaclass=SingletonMeta):  # noqa
                 'Параметр': 'Базовый размер шрифта',
                 'Значение': '',
                 'Примечание': 'Размер шрифта в таблицах',
-                'Default_val': 'По умолчанию',
+                'Default_val': self.UI_FONT_SIZE_DEFAULT_NAME,
                 'type': 'combo_box',
-                'list': ['По умолчанию'] + [str(size) for size in range(8, 17)],
+                'list': [self.UI_FONT_SIZE_DEFAULT_NAME] + [str(size) for size in range(8, 17)],
                 'necessary_reload': False,
             }
         }
@@ -1006,6 +1007,12 @@ class User_config(metaclass=SingletonMeta):  # noqa
             return
         if key in ('User', 'cust_windowTitle', 'window_app'):
             self.update_window_title()
+
+    @property
+    def is_font_size_default(self)-> bool:
+        if self.ui_font_size is None:
+            return True
+        return  self.ui_font_size['Значение'] == self.ui_font_size['Default_val']
 
     def init_employee(self, fio_or_ref: str) -> bool:
 

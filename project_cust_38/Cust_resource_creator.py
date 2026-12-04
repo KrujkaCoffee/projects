@@ -6,6 +6,7 @@ import project_cust_38.Cust_SQLite as CSQ
 import project_cust_38.Cust_Qt as CQT
 from project_cust_38 import Cust_config as CFG
 import project_cust_38.api_erp_commands as APIERP
+from project_cust_38 import Cust_emoji as CEmoji
 from dataclasses import dataclass, field, asdict
 from typing import List, Dict, Optional, Union, ClassVar, get_type_hints, Any
 import json
@@ -17,6 +18,75 @@ LAZY_METHOD_HUOURS = 300
 if __name__ == '__main__':
     FL_LOAD_PROP = True
     LAZY_METHOD_HUOURS = 0.02
+class SimpClsCheckNomen(CQT.TableConnectMngr, F._SimpMeta):
+    ПометкаУдаления: bool
+    Код: str
+    Статус: str
+    Наименование: str
+    НачалоДействия: str
+    КонецДействия: str
+    ЗП_ТКП: None
+    ЗП: str
+    Описание: str
+
+    DICT_ALIASES = {
+        "ПометкаУдаления" : "Удал.",
+        "Код" : "Код РС",
+        "Статус" : "Статус РС",
+        "Наименование" : "Наименование",
+        "НачалоДействия" : "Начало\nДействия",
+        "КонецДействия" : "Конец\nДействия",
+        "ЗП_ТКП" : "ЗП(ТКП)",
+        "ЗП" : "ЗП",
+        "Описание" : "Описание",
+        }
+
+    def convert_date(self,data,t_row_o:CQT.TableRow,field_name:str,*args):
+        if F.is_date(data, "%Y-%m-%dT%H:%M:%S"):
+            return F.dateStrToStr(data, "%Y-%m-%dT%H:%M:%S", "%d.%m.%Y")
+        return data
+
+    def text_emo_del(self,data,t_row_o:CQT.TableRow,field_name:str,*args):
+        return CEmoji.СтатусыПроизводства.error.symbol if data else ""
+
+    def template_adjust(self,data:list[dict]) ->list[dict]:
+        self.connect_manager_o.register_ui_text(self.convert_date, SimpClsCheckNomen.НачалоДействия)
+        self.connect_manager_o.register_ui_text(self.convert_date, SimpClsCheckNomen.КонецДействия)
+        self.connect_manager_o.register_ui_text(self.text_emo_del, SimpClsCheckNomen.ПометкаУдаления)
+        return data
+
+    @property
+    def is_blocking_status(self)->bool:
+        return self.Статус == "Действует"
+
+
+    def empty_zp(self)->bool:
+        return self.ЗП is None or self.ЗП == ''
+
+    def empty_tkp(self)->bool:
+        return self.ЗП_ТКП is None or self.ЗП_ТКП == ''
+
+    @property
+    def is_use_in_zp(self)->bool:
+        return not self.empty_zp() or not self.empty_tkp()
+
+class SimpClsCheckNomen_s(CQT.TableConnectMngr, F.ObjectSpace[SimpClsCheckNomen]):
+    def __init__(self):
+        super().__init__(SimpClsCheckNomen)
+
+
+
+    @property
+    def is_blocking_status(self)->bool:
+        return any([x.is_blocking_status for x in self])
+
+    @property
+    def is_use_in_zp(self)->bool:
+        return any([x.is_use_in_zp for x in self])
+
+
+
+
 
 
 def __________attrs_nomen___________():
@@ -2832,6 +2902,7 @@ class ResourceSpecification:
             ////////////////////////////////////////////////////////////////////////////////
             ВЫБРАТЬ
                 РесурсныеСпецификации.ПометкаУдаления КАК ПометкаУдаления,
+                РесурсныеСпецификации.Статус КАК Статус,
                 РесурсныеСпецификации.Код КАК Код,
                 РесурсныеСпецификации.Ссылка.Наименование КАК Наименование,
                 РесурсныеСпецификации.НачалоДействия КАК НачалоДействия,
