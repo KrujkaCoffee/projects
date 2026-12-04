@@ -73,6 +73,7 @@ import requests
 
 logger = logging.getLogger("Reiting")
 logger.setLevel(logging.INFO)
+CQT.msgbox = logger.info
 
 console_handler = logging.StreamHandler()
 
@@ -83,12 +84,12 @@ class ErrorRequestHandler(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
-            trace = None
+            trace = getattr(record, 'traceback_text', None) or record.exc_text
 
-            if record.exc_info:
+            if not trace and record.exc_info and record.exc_info[0] is not None:
                 trace = "".join(traceback.format_exception(*record.exc_info))
-            elif record.stack_info:
-                trace = record.stack_info
+            if not trace:
+                trace = record.stack_info or 'Стек исключения не передан в запись лога'
             msg = f"""
 {record.getMessage()}
 [B]Модуль[/B]:             {record.module}
@@ -114,8 +115,16 @@ logger.addHandler(error_request_handler)
 def decorated_log(action: str):
     logger.info('\n===' * 30)
     logger.info(f'{action} старт')
-    yield
-    logger.info(f'{action} финиш')
+    result = {'success': False}
+    try:
+        yield result
+    except Exception as e:
+        logger.error(f'[{action}] {type(e).__name__}: {e}', exc_info=True, stack_info=True,
+                     extra={'traceback_text': traceback.format_exc()})
+        logger.info(f'{action} завершено с ошибкой')
+    else:
+        result['success'] = True
+        logger.info(f'{action} финиш')
     logger.info(('===' * 30) + '\n')
 
 
@@ -375,19 +384,34 @@ class AutoBreaks:
         started_journals = CMS.find_not_close_groups()
         if started_journals is None:
             raise Exception('Не удалось запросить незаконченные группы. Продолжение невозможно')
+        errors = 0
         for group_journal in started_journals:
-            journal_instance = CMS.Jurnal_nar(db_nar=CSQ.DB_NAMES.db_naryad, nom_nar=group_journal.naryad_pk, user=group_journal.fio)
-            journal_instance.set_selected_fragment(group_journal.journa_pk)
-            if F.strtodate(journal_instance.selected_fragment_start_date) >= end:
-                continue
-            if not journal_instance.add_new_row(
-                DICT_EMPL_FULL=dict_employee,
-                lbl_abstract_text='',
-                date_time=end.strftime('%Y-%m-%d %H:%M:%S'),
-                state='Приостановлен',
-                primech='Автоматическая постановка на паузу'
-            ):
-                raise Exception(f'Не удалось приостановить групповой наряд {group_journal.naryad_pk}')
+            try:
+                journal_instance = CMS.Jurnal_nar(db_nar=CSQ.DB_NAMES.db_naryad, nom_nar=group_journal.naryad_pk, user=group_journal.fio)
+                journal_instance.set_selected_fragment(group_journal.journa_pk)
+                if journal_instance.selected_fragment_start_s_num != group_journal.journa_pk:
+                    raise Exception(f'Не удалось выбрать начало группового наряда {group_journal.naryad_pk}')
+                if journal_instance.selected_fragment_end_s_num is not None:
+                    continue
+                if F.strtodate(journal_instance.selected_fragment_start_date) >= end:
+                    continue
+                if not journal_instance.add_new_row(
+                    DICT_EMPL_FULL=dict_employee,
+                    lbl_abstract_text='',
+                    date_time=end.strftime('%Y-%m-%d %H:%M:%S'),
+                    state='Приостановлен',
+                    primech='Автоматическая постановка на паузу'
+                ):
+                    raise Exception(f'Не удалось приостановить групповой наряд {group_journal.naryad_pk}')
+            except Exception as e:
+                errors += 1
+                logger.error(
+                    f'[Приостановка группового наряда] наряд={group_journal.naryad_pk}, '
+                    f'журнал={group_journal.journa_pk}, ФИО={group_journal.fio}: {type(e).__name__}: {e}',
+                    exc_info=True, extra={'traceback_text': traceback.format_exc()}
+                )
+        if errors:
+            raise RuntimeError(f'Не удалось приостановить групповые наряды: ошибок {errors} из {len(started_journals)}')
 
     def pause_single_naryads(self):
         end = self.get_end_date_for_pause()
@@ -422,27 +446,38 @@ WHERE r.rn = 1 AND r."Статус" = 'Начат'
         )
         if not isinstance(started_journals, list):
             raise Exception('Не удалось запросить незаконченные одиночные наряды. Продолжение невозможно')
+        errors = 0
         for single_journal in started_journals:
-            journal_instance = CMS.Jurnal_nar(db_nar=CSQ.DB_NAMES.db_naryad, nom_nar=single_journal['Номер_наряда'], user=single_journal['ФИО'])
-            journal_instance.rows.sort(key=lambda row: (F.strtodate(row['Дата']), row['Пномер']))
-            if not journal_instance.rows or journal_instance.rows[-1]['Пномер'] != single_journal['Пномер']:
-                continue
-            journal_instance.set_selected_fragment(single_journal['Пномер'])
-            if journal_instance.selected_fragment_start_s_num != single_journal['Пномер']:
-                raise Exception(f'Не удалось выбрать начало наряда {single_journal["Номер_наряда"]}')
-            if journal_instance.selected_fragment_end_s_num is not None:
-                continue
-            if F.strtodate(journal_instance.selected_fragment_start_date) >= end:
-                continue
-            if not journal_instance.add_new_row(
-                DICT_EMPL_FULL=dict_employee,
-                lbl_abstract_text='',
-                date_time=end.strftime('%Y-%m-%d %H:%M:%S'),
-                state='Приостановлен',
-                primech='Автоматическая постановка на паузу',
-                is_idle=single_journal['is_idle']
-            ):
-                raise Exception(f'Не удалось приостановить одиночный наряд {single_journal["Номер_наряда"]}')
+            try:
+                journal_instance = CMS.Jurnal_nar(db_nar=CSQ.DB_NAMES.db_naryad, nom_nar=single_journal['Номер_наряда'], user=single_journal['ФИО'])
+                journal_instance.rows.sort(key=lambda row: (F.strtodate(row['Дата']), row['Пномер']))
+                if not journal_instance.rows or journal_instance.rows[-1]['Пномер'] != single_journal['Пномер']:
+                    continue
+                journal_instance.set_selected_fragment(single_journal['Пномер'])
+                if journal_instance.selected_fragment_start_s_num != single_journal['Пномер']:
+                    raise Exception(f'Не удалось выбрать начало наряда {single_journal["Номер_наряда"]}')
+                if journal_instance.selected_fragment_end_s_num is not None:
+                    continue
+                if F.strtodate(journal_instance.selected_fragment_start_date) >= end:
+                    continue
+                if not journal_instance.add_new_row(
+                    DICT_EMPL_FULL=dict_employee,
+                    lbl_abstract_text='',
+                    date_time=end.strftime('%Y-%m-%d %H:%M:%S'),
+                    state='Приостановлен',
+                    primech='Автоматическая постановка на паузу',
+                    is_idle=single_journal['is_idle']
+                ):
+                    raise Exception(f'Не удалось приостановить одиночный наряд {single_journal["Номер_наряда"]}')
+            except Exception as e:
+                errors += 1
+                logger.error(
+                    f'[Приостановка одиночного наряда] наряд={single_journal.get("Номер_наряда")}, '
+                    f'журнал={single_journal.get("Пномер")}, ФИО={single_journal.get("ФИО")}: {type(e).__name__}: {e}',
+                    exc_info=True, extra={'traceback_text': traceback.format_exc()}
+                )
+        if errors:
+            raise RuntimeError(f'Не удалось приостановить одиночные наряды: ошибок {errors} из {len(started_journals)}')
 
     def get_dict_worker_breaks_by_worker_ref(self):
         query_schedules = """
@@ -1314,7 +1349,80 @@ def get_znpr_orders(refs_zp: list[str]):
     return response
 
 
+@APIERP.ping_http_services_decorator
+def get_ready_orders_without_zero(order_refs):
+    params = ', '.join(f'&Ref_{i}' for i in range(len(order_refs)))
+    query = f"""
+        ВЫБРАТЬ
+            УНИКАЛЬНЫЙИДЕНТИФИКАТОР(ЗП.Ссылка) КАК Ref_Key
+        ИЗ Документ.ЗаказНаПроизводство2_2 КАК ЗП
+            ЛЕВОЕ СОЕДИНЕНИЕ Документ.ЭтапПроизводства2_2 КАК Э
+            ПО Э.Распоряжение = ЗП.Ссылка И Э.ПометкаУдаления = ЛОЖЬ
+        ГДЕ ЗП.Ссылка В ({params})
+            И ЗП.Проведен = ИСТИНА И ЗП.ПометкаУдаления = ЛОЖЬ
+            И ЗП.Статус = ЗНАЧЕНИЕ(Перечисление.СтатусыЗаказовНаПроизводство2_2.КПроизводству)
+        СГРУППИРОВАТЬ ПО УНИКАЛЬНЫЙИДЕНТИФИКАТОР(ЗП.Ссылка)
+        ИМЕЮЩИЕ СУММА(ВЫБОР КОГДА Э.НЭ_НулевойЭтап ТОГДА 1 ИНАЧЕ 0 КОНЕЦ) = 0
+            И СУММА(ВЫБОР КОГДА Э.Проведен ТОГДА 1 ИНАЧЕ 0 КОНЕЦ) > 0
+    """
+    refs = APIERP.Refs_wet(query)
+    for i, ref in enumerate(order_refs):
+        refs.add_ref(APIERP.Ref_wet(f'Ref_{i}', 'Документы.ЗаказНаПроизводство2_2', ref))
+
+    reply = APIERP.get_wet_request(query, refs)
+    if not APIERP.is_validate_wet_response(reply) or not isinstance(reply[1]['data'], list):
+        raise RuntimeError('Не удалось проверить этапы ЗП в 1С')
+
+    return {row['Ref_Key'].lower() for row in reply[1]['data']}
+
+
+def sync_prepared_without_zero():
+    candidates = """
+        FROM plan p
+        JOIN пл_оуп o ON o."НомПл" = p."Пномер"
+        JOIN знпр z ON z.s_num = o."Пномер_ЗП"
+        JOIN places pl ON pl.poki = p.poki
+        WHERE p."Статус" = 2 AND pl.auto_change_state_kplan = 1
+          AND z.s_num > 0 AND length(trim(o."Номенклатура_ЕРП_ref")) = 36
+          AND trim(o."Номенклатура_ЕРП_ref") <> '00000000-0000-0000-0000-000000000000'
+    """
+    refs = CSQ.custom_request_c(
+        db_kplan, 'SELECT DISTINCT lower(trim(z."Ref_Key_py")) ' + candidates,
+        attach_dbs=db_naryad, hat_c=False, one_column=True)
+    if refs is None or refs is False:
+        raise RuntimeError('Не удалось прочитать позиции КПЛ в подготовке')
+    refs = [ref for ref in refs if ref and F.is_unique_identifier(ref)
+            and ref != '00000000-0000-0000-0000-000000000000']
+
+    sql = f"""
+        UPDATE plan SET "Статус" = 7
+        WHERE "Статус" = 2 AND "Пномер" IN (
+            SELECT p."Пномер" {candidates} AND lower(trim(z."Ref_Key_py")) = ?
+        )
+        RETURNING "Пномер"
+    """
+    for start in range(0, len(refs), 100):
+        batch = refs[start:start + 100]
+        try:
+            ready = get_ready_orders_without_zero(batch)
+        except Exception:
+            logger.exception('Ошибка сверки этапов для %s заказов', len(batch))
+            continue
+
+        for ref in batch:
+            if ref not in ready:
+                continue
+            changed = CSQ.custom_request_c(
+                db_kplan, sql, list_of_lists_c=[[ref]], attach_dbs=db_naryad,
+                hat_c=False, one_column=True)
+            if changed is None or changed is False:
+                raise RuntimeError(f'Не удалось обновить КПЛ заказа {ref}')
+            if changed:
+                msg = CMS.Msg_b24(db_kplan, db_naryad, db_resxml, db_users, min(changed))
+                msg.send_msg('state_poz_for_production')
+
 # ========================calc обновление статусов КПЛ ТЧ=================
+
 def check_and_calc_plan_kpl():
     print(f'===== {F.now()} UPDATE КПЛ МЕС И ERP========')
 
@@ -1422,9 +1530,22 @@ def check_and_calc_plan_kpl():
     "Приостановлена",
     "К производству",
     "Перепроверка");""", rez_dict=True)
-    #[_ for _ in list_kod_res if '070471' in _['Спецификация_код_ЕРП']]
-    list_py_mes = CSQ.custom_request_c(db_kplan, f"""SELECT s_num, Год, Статус_поз_ЕРП, 
-        №ERP, Дата_заявки_на_произв,Ref_Key_py, Дата_отгрузки_ПУ, Комментарий  FROM знпр WHERE Статус_поз_ЕРП != "Закрыт" and s_num > 0;""",
+    # [_ for _ in list_kod_res if '070471' in _['Спецификация_код_ЕРП']]
+    list_py_mes = CSQ.custom_request_c(db_kplan, f"""
+    SELECT 
+        знпр.s_num, 
+        знпр.Год, 
+        знпр.Статус_поз_ЕРП, 
+        знпр.№ERP, 
+        знпр.Дата_заявки_на_произв,
+        знпр.Ref_Key_py, 
+        знпр.Дата_отгрузки_ПУ, 
+        знпр.Комментарий,
+        пл_оуп.Дата_отгрузки_ПУ as Дата_отгрузки_ПУ_УП
+    FROM знпр 
+    LEFT JOIN пл_оуп ON пл_оуп.Пномер_ЗП = знпр.s_num
+
+        WHERE Статус_поз_ЕРП != "Закрыт" and s_num > 0;""",
                                        rez_dict=True)
 
     dict_py_mes = F.deploy_dict_c(list_py_mes, 's_num')
@@ -1495,7 +1616,6 @@ def check_and_calc_plan_kpl():
             group_by_order_ref[item['Ref_Key_py']].append(item)
         return group_by_order_ref
 
-
     mes_lst_erp_codes = set(
         str(item['Спецификация_код_ЕРП']).strip() for item in list_kod_res if item['Спецификация_код_ЕРП'])
     result_from_erp = get_list_res(mes_lst_erp_codes)
@@ -1511,8 +1631,8 @@ def check_and_calc_plan_kpl():
             if state_str == 'Действует':
                 resoutse_mes_item['Статус_в_ерп'] = 1
             else:
-                resoutse_mes_item['Статус_в_ерп'] = 0 #[_ for _ in result_from_erp.values() if '070795' in _['Code']]
-            #[_ for _ in list_kod_res if _['НомПл'] == 7228]
+                resoutse_mes_item['Статус_в_ерп'] = 0  # [_ for _ in result_from_erp.values() if '070795' in _['Code']]
+            # [_ for _ in list_kod_res if _['НомПл'] == 7228]
     for i, resoutse_mes_item in enumerate(list_kod_res):
         if resoutse_mes_item['Description'] != resoutse_mes_item['Спецификация_ЕРП']:
             CSQ.custom_request_c(db_kplan, f"""UPDATE пл_топ SET (Спецификация_ЕРП) 
@@ -1523,11 +1643,12 @@ def check_and_calc_plan_kpl():
                              f'\nБыло "{resoutse_mes_item["Спецификация_ЕРП"]}"\nСтало "{resoutse_mes_item["Description"]}"')
             list_kod_res[i]['Спецификация_ЕРП'] = resoutse_mes_item['Description']
 
-        if resoutse_mes_item['Рес_действует'] == 1 and resoutse_mes_item['Статус_в_ерп'] ==0:
+        if resoutse_mes_item['Рес_действует'] == 1 and resoutse_mes_item['Статус_в_ерп'] == 0:
             rez = CSQ.custom_request_c(db_kplan, f"""UPDATE пл_топ SET Рес_действует 
                                      = 0 WHERE НомПл = {resoutse_mes_item['НомПл']}""")
             print('fix _err')
-        if resoutse_mes_item['Статус_в_ерп'] == 1 and  resoutse_mes_item['Рес_действует'] == 0: # resoutse_mes_item['Рес_действует'] = 0
+        if resoutse_mes_item['Статус_в_ерп'] == 1 and resoutse_mes_item[
+            'Рес_действует'] == 0:  # resoutse_mes_item['Рес_действует'] = 0
             rez = CSQ.custom_request_c(db_kplan, f"""UPDATE пл_топ SET (Рес_действует) 
                          = (1) WHERE НомПл = {resoutse_mes_item['НомПл']}""")
             if rez:
@@ -1543,10 +1664,7 @@ def check_and_calc_plan_kpl():
                 if resoutse_mes_item['Пномер_ЗП'] != 0 and resoutse_mes_item['Пномер_ЗП'] in dict_py_mes:
                     ref_key_pu = dict_py_mes[resoutse_mes_item['Пномер_ЗП']]['Ref_Key_py']
 
-
-
                     list_poz_form_erp = products_by_order_ref[ref_key_pu]
-
 
                     list_not_valid_poz = get_not_poz_valid(list_kod_res, list_poz_form_erp,
                                                            resoutse_mes_item['Пномер_ЗП'])
@@ -1582,7 +1700,7 @@ def check_and_calc_plan_kpl():
                 list_poz = CSQ.custom_request_c(db_kplan, f"""SELECT plan.Статус, plan.Пномер, places.auto_change_state_kplan  FROM plan 
                 INNER JOIN пл_оуп ON пл_оуп.НомПл = plan.Пномер
                 INNER JOIN places ON places.poki = plan.poki
-                
+
                  WHERE пл_оуп.Пномер_ЗП == {item['s_num']}""",
                                                 rez_dict=True, attach_dbs=db_naryad)
                 num_kpl_poz = False
@@ -1597,12 +1715,12 @@ def check_and_calc_plan_kpl():
                     obj_msg.send_msg('state_poz_for_production')
 
             upd = True
-            if item['s_num'] == 1224: #просьба Козырькова для теста в келаст от 05.09.2025
+            if item['s_num'] == 1224:  # просьба Козырькова для теста в келаст от 05.09.2025
                 if F.now('') < F.strtodate('2025-09-12 14:00:20'):
                     upd = False
             if upd:
                 CSQ.custom_request_c(db_kplan,
-                                 f"""UPDATE знпр SET (Статус_поз_ЕРП) = ("{state_1c}") WHERE s_num = {item['s_num']};""")
+                                     f"""UPDATE знпр SET (Статус_поз_ЕРП) = ("{state_1c}") WHERE s_num = {item['s_num']};""")
 
         msg1 = f'В ЗП {item["№ERP"]} от {item["Год"]}г. изменились  данные\n'
         msg2 = f'\nСпециалисту ПДО необходимо провести ревизию'
@@ -1620,11 +1738,11 @@ def check_and_calc_plan_kpl():
         if comment_1c != item['Комментарий']:
             CSQ.custom_request_c(db_kplan,
                                  f"""UPDATE знпр SET Комментарий = ?
-                                 WHERE s_num = ?;""",list_of_lists_c=[[comment_1c,item['s_num']]])
+                                 WHERE s_num = ?;""", list_of_lists_c=[[comment_1c, item['s_num']]])
             # CMS.send_info_mk_b24(None,
             #                     msg1 + f"Комментарий\n    было {item['Комментарий']}\n    стало {resp[0]['Комментарий']}" + msg2,
             #                     id_chat)
-        if date_otgr and date_otgr != item['Дата_отгрузки_ПУ']:
+        if date_otgr and (date_otgr != item['Дата_отгрузки_ПУ'] or item['Дата_отгрузки_ПУ_УП'] != date_otgr):
             CSQ.custom_request_c(db_kplan,
                                  f"""UPDATE знпр SET (Дата_отгрузки_ПУ) = ("{date_otgr}") WHERE s_num = {item['s_num']};""")
             CSQ.custom_request_c(db_kplan,
@@ -1637,6 +1755,7 @@ def check_and_calc_plan_kpl():
     # ==================================CHECK_ETAPS_ERP==============================
 
     # ================================================================================
+
 
 #++23.09.25
 
@@ -2430,14 +2549,15 @@ class FinishDay():
     def _day_treatment(self)->bool:
         try:
             instance = AutoBreaks()
-            with decorated_log('Приостановка групповых нарядов'):
+            with decorated_log('Приостановка групповых нарядов') as group_result:
                 instance.pause_group_naryads()
-            with decorated_log('Приостановка одиночных нарядов'):
+            with decorated_log('Приостановка одиночных нарядов') as single_result:
                 instance.pause_single_naryads()
         except Exception as e:
-            logger.error('Создание перерывов ошибка', exc_info=e)
+            logger.error(f'Создание перерывов ошибка: {type(e).__name__}: {e}', exc_info=True,
+                         extra={'traceback_text': traceback.format_exc()})
             return False
-        return True
+        return group_result['success'] and single_result['success']
 
 #update_vid_rab_from_1c()#
 #quit()
@@ -2482,6 +2602,8 @@ while True:
                 instance.run()
         except Exception as e:
             logger.error('Создание перерывов ошибка', exc_info=e)
+
+
         ## обновление update_napravl_deyat
         try:
             if CALC_SINCHRONS:
@@ -2523,15 +2645,23 @@ while True:
 
     if counter_timer_2h >= count_reset_2h:
         counter_timer_2h = 0
+        # Выставление статусов
+        if CALC_SINCHRONS:
+            try:
+                sync_prepared_without_zero()
+            except Exception:
+                logger.exception('Ошибка повторной сверки статусов КПЛ')
         ## обновление сотрудников
         try:
             if CALC_SINCHRONS:
-                update_organization_structure()
-                update_podrazdeleniya()
-                update_employee_registr_states_from_1c()
-                update_emploee_to_db_from_1c(True)
+                with decorated_log('Синхронизация подразделений / структуры предприятия'):
+                    update_organization_structure()
+                    update_podrazdeleniya()
+                    update_employee_registr_states_from_1c()
+                    update_emploee_to_db_from_1c(True)
             if CALC_user_calendar:
-                user_calendar.main()
+                with decorated_log('Синхронизация календарей user_calendar'):
+                    user_calendar.main()
         except Exception as e:
             logger.error(f'Неудачная попытка обновления сотрудников', exc_info=e)
 

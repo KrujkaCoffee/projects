@@ -1,6 +1,7 @@
 import sys
 
-from project_cust_38.isdayoff_cust import ProdCalendar
+from project_cust_38.Cust_prod_calendar import ProdCalendar
+from project_cust_38 import dynamic_db_models as DDM
 import datetime
 import project_cust_38.Cust_Functions as F
 import project_cust_38.Cust_SQLite as CSQ
@@ -9,8 +10,8 @@ import project_cust_38.api_erp_commands as APIERP
 from project_cust_38 import Cust_b24 as CB24
 import project_cust_38.Cust_config as CFG
 import copy
-#F.test_path()
 
+#F.test_path()
 put_db = F.bdcfg('BD_users')
 put_emploee = F.tcfg('employee')
 db_kplan = F.bdcfg('DB_kplan')
@@ -458,8 +459,8 @@ def reload_tbl_empl_old(ima_table_empl, LIST_DICT_EMPLOYEE_FULL, res, dict_rab_v
                 end = F.strtodate(item, "%Y.%m.%d")
 
 
-        list_fields = ['Примечание']
-        list_times = ['"Увольнение"']
+        list_fields = ['"Примечание"']
+        list_times = ["'Увольнение'"]
         for i in res:
             obj_date_res = F.strtodate(i, "%Y.%m.%d")
             if obj_date_res >=  start and obj_date_res <= end:
@@ -472,10 +473,10 @@ def reload_tbl_empl_old(ima_table_empl, LIST_DICT_EMPLOYEE_FULL, res, dict_rab_v
                     else:
                         list_times.append('8')
 
-        CSQ.custom_request_c(put_db, f"""UPDATE {ima_table_empl} SET ({', '.join(list_fields)}) = 
-                 ({', '.join(list_times)}) WHERE Пномер = {Пномер};""")
+        CSQ.custom_request_c(put_db, f"""UPDATE "{ima_table_empl}" SET ({', '.join(list_fields)}) = 
+                 ({', '.join(list_times)}) WHERE "Пномер" = {Пномер};""")
 
-    custom_request_c = f'SELECT * FROM {ima_table_empl} WHERE Пномер > 2 and ФИО != "";'
+    custom_request_c = f"""SELECT * FROM "{ima_table_empl}" WHERE "Пномер" > 2 and "ФИО" != '';"""
     list_from_scedule_month = CSQ.custom_request_c(put_db, custom_request_c,rez_dict=True)
     list_to_add_scedule = []
     print(f'    Обновление времени {ima_table_empl} ')
@@ -495,8 +496,9 @@ def reload_tbl_empl_old(ima_table_empl, LIST_DICT_EMPLOYEE_FULL, res, dict_rab_v
                         if 'd_' in day:
                             erp_val = calc_summ_time(fio,day)
                             if erp_val != val:
-                                CSQ.custom_request_c(put_db, f"""UPDATE {ima_table_empl} SET ({day}) = 
-                                                                         ({erp_val}) WHERE Пномер == {Пномер};""")
+                                CSQ.custom_request_c(
+                                    put_db,
+                                    f"""UPDATE "{ima_table_empl}" SET "{day}" = {erp_val} WHERE "Пномер" = {Пномер};""")
                                 print(f"        {fio}   {empl['Должность']}    {F.datetostr(F.strtodate(day, 'd_%Y_%m_%d'),'%d.%m.%Y')},  было {val} / стало {erp_val} час." )
 
                 break
@@ -526,8 +528,8 @@ def reload_tbl_empl_old(ima_table_empl, LIST_DICT_EMPLOYEE_FULL, res, dict_rab_v
             for key, val in item_scedule.items():
                 if F.is_date(key, 'd_%Y_%m_%d'):
                     fields_to_update[key] = 0
-            fields = ','.join(f'{key} = {val!r}' for key, val in fields_to_update.items())
-            CSQ.custom_request_c('SRV:BD_users.db', f'UPDATE {ima_table_empl} SET {fields} WHERE Пномер = {pk}')
+            fields = ','.join(f'"{key}" = {val!r}' for key, val in fields_to_update.items())
+            CSQ.custom_request_c('SRV:BD_users.db', f'UPDATE "{ima_table_empl}" SET {fields} WHERE "Пномер" = {pk}')
     # -- 04.07.25
 
     for empl in LIST_DICT_EMPLOYEE_FULL:
@@ -547,8 +549,9 @@ def reload_tbl_empl_old(ima_table_empl, LIST_DICT_EMPLOYEE_FULL, res, dict_rab_v
             tek_dat = F.strtodate(empl['ДатаИзмененияДолжности'], "%Y-%m-%d")
         else:
             tek_dat = F.strtodate(F.start_end_dates_c(tek_dat,format_in='',format_out="%Y-%m-%d",vid='m')[0])
-            CSQ.custom_request_c(put_db, f"""UPDATE {ima_table_empl} SET (Примечание) = 
-                                                     ("{empl['Статус']}") WHERE Пномер == {Пномер};""")
+            CSQ.custom_request_c(
+                put_db,
+                f"""UPDATE "{ima_table_empl}" SET "Примечание" = '{empl['Статус']}' WHERE "Пномер" = {Пномер};""")
         update_time_fields(res,Пномер,tek_dat,None,True)
 
     if len(list_to_add_scedule)>0:
@@ -561,11 +564,11 @@ def reload_tbl_empl_old(ima_table_empl, LIST_DICT_EMPLOYEE_FULL, res, dict_rab_v
 def get_current_state_employee(fio: str, prof: str, ref_key: str):
     where_prof = ''
     if prof:
-        where_prof = f"AND Должность = {prof!r}"
+        where_prof = f'AND "Должность" = {prof!r} '
     return CSQ.custom_request_c(put_db, f"""
         SELECT * FROM employee 
-        WHERE ФИО = {fio!r} {where_prof} AND ID_ФизЛица = {ref_key!r}
-        ORDER BY Пномер DESC LIMIT 1;
+        WHERE "ФИО" = {fio!r} {where_prof} AND "ID_ФизЛица" = {ref_key!r}
+        ORDER BY "Пномер" DESC LIMIT 1;
     """, rez_dict=True, one=True)
 
 
@@ -788,7 +791,7 @@ def reload_tbl_employee(ima_table_empl, LIST_DICT_EMPLOYEE_FULL, res, dict_rab_v
                         summ += erp_val_item
 
         return summ
-    custom_request_c = f'SELECT * FROM {ima_table_empl} WHERE Пномер > 2 and ФИО != "";'
+    custom_request_c = f"""SELECT * FROM "{ima_table_empl}" WHERE "Пномер" > 2 and "ФИО" != '';"""
     list_from_scedule_month = CSQ.custom_request_c(put_db, custom_request_c, rez_dict=True)
     list_to_add_scedule = []
     print(f'    Обновление времени {ima_table_empl} ')
@@ -825,8 +828,11 @@ def reload_tbl_employee(ima_table_empl, LIST_DICT_EMPLOYEE_FULL, res, dict_rab_v
                         erp_val = calc_summ_time(item_erp['Сотрудник'], day)
                         Пномер = item_scedule['Пномер']
                         if erp_val != val or (item_scedule['Примечание'] != comment):
-                            CSQ.custom_request_c(put_db, f"""UPDATE {ima_table_empl} SET ({day}) = 
-                                                                     ({erp_val}), Примечание = {comment!r} WHERE Пномер == {Пномер};""")
+                            CSQ.custom_request_c(
+                                put_db,
+                                f"""UPDATE "{ima_table_empl}" 
+                                SET {day} = {erp_val}, "Примечание" = {comment!r} 
+                                WHERE "Пномер" = {Пномер};""")
                             if erp_val != val:
                                 messages.append({
                                     'Сотрудник': ' '.join(item_scedule['ФИО'].split(' ')[:3]),
@@ -865,8 +871,10 @@ def reload_tbl_employee(ima_table_empl, LIST_DICT_EMPLOYEE_FULL, res, dict_rab_v
                         if item_scedule[key] != 0:
                             fields_to_update[key] = 0
                 if fields_to_update:
-                    fields = ','.join(f'{key} = {val!r}' for key, val in fields_to_update.items())
-                    CSQ.custom_request_c('SRV:BD_users.db', f'UPDATE {ima_table_empl} SET {fields} WHERE Пномер = {pk}')
+                    fields = ','.join(f' "{key}" = {val!r}' for key, val in fields_to_update.items())
+                    CSQ.custom_request_c(
+                        CFG.Config.project.db_users,
+                        f'UPDATE "{ima_table_empl}" SET {fields} WHERE "Пномер" = {pk}')
     if messages:
         sender = CB24.B24Sender()
         sender.send_msg_table_by_action(
@@ -881,8 +889,8 @@ def reload_tbl_employee(ima_table_empl, LIST_DICT_EMPLOYEE_FULL, res, dict_rab_v
 #--12.11.25
 
 def delete_duplicates(put_db, tbl,name_row):
-    CSQ.custom_request_c(put_db,f"""delete   from {tbl} 
-    where   rowid not in (select  min(rowid)
+    CSQ.custom_request_c(put_db,f"""DELETE FROM "{tbl}" 
+    WHERE rowid not in (select  min(rowid)
              from  {tbl} 
              group by {name_row});""")
 
@@ -890,7 +898,11 @@ def reload_tbl_eq(ima_table_eq, row_equip, res):
     row_equip_tmp = copy.deepcopy(row_equip)
     print(f'    {ima_table_eq} на месте')
     print(f'     обновление')
-    custom_request_c = f'SELECT Пномер_оборудования FROM {ima_table_eq} WHERE Пномер_оборудования != "" AND Пномер > 2'
+    custom_request_c = f'''
+SELECT "Пномер_оборудования" 
+FROM "{ima_table_eq}" 
+WHERE "Пномер_оборудования" != '' AND "Пномер" > 2
+'''
     rez = CSQ.custom_request_c(put_db, custom_request_c, hat_c=False)
     rez = [i[0] for i in rez]
     strok_rez = []
@@ -908,20 +920,20 @@ def reload_tbl_eq(ima_table_eq, row_equip, res):
 
 
 def reload_tbl_jurnaltdz(list_podr, ima_table_jurnaltdz):
-    custom_request_c = f'SELECT * FROM {ima_table_jurnaltdz}'
+    custom_request_c = f'SELECT * FROM "{ima_table_jurnaltdz}" '
     rez = CSQ.custom_request_c(put_db, custom_request_c, rez_dict=True)
     for i in range(len(rez)):
         if rez[i]['РЦ'] in list_podr:
             if rez[i]['Примечание'] != list_podr[rez[i]['РЦ']]['Отв_мастер_тдз']:
-                CSQ.custom_request_c(put_db,f"""UPDATE {ima_table_jurnaltdz} SET Примечание 
-                = '{list_podr[rez[i]['РЦ']]['Отв_мастер_тдз']}' WHERE Пномер = {rez[i]['Пномер']}""")
+                CSQ.custom_request_c(put_db,f"""UPDATE "{ima_table_jurnaltdz}" SET "Примечание" 
+                = '{list_podr[rez[i]['РЦ']]['Отв_мастер_тдз']}' WHERE "Пномер" = {rez[i]['Пномер']}""")
 
 
 def reload_tbl_rm(ima_table_rm, row_rm, res):
     row_rm_tmp = copy.deepcopy(row_rm)
     print(f'    {ima_table_rm} на месте')
     print(f'     обновление')
-    custom_request_c = f'SELECT Пномер_рм FROM {ima_table_rm} WHERE Пномер_рм != "" AND Пномер > 2'
+    custom_request_c = f"""SELECT "Пномер_рм" FROM "{ima_table_rm}" WHERE "Пномер_рм" != '' AND "Пномер" > 2"""
     rez = CSQ.custom_request_c(put_db, custom_request_c, hat_c=False)
     rez = [i[0] for i in rez]
     strok_rez = []
@@ -952,8 +964,8 @@ def reload_jurnal_kplan(dict_podr, res, ima_table_jurnal_kplan,spis_empl,DICT_PO
 
 
     print(f'    {ima_table_jurnal_kplan} обновление')
-    dict_podr_old = F.deploy_dict_c(CSQ.custom_request_c(db_kplan,f"""SELECT Подразделение,
-     Примечание FROM {ima_table_jurnal_kplan}""",rez_dict=True),'Подразделение')
+    dict_podr_old = F.deploy_dict_c(CSQ.custom_request_c(db_kplan,f"""SELECT "Подразделение",
+     "Примечание" FROM "{ima_table_jurnal_kplan}";""",rez_dict=True),'Подразделение')
     dict_to_add = dict()
     dict_to_edit = dict()
     count_rab_day = count_rab_days(res)
@@ -964,7 +976,7 @@ def reload_jurnal_kplan(dict_podr, res, ima_table_jurnal_kplan,spis_empl,DICT_PO
             dict_to_add[podr] = count_user
         else:
             if round( F.valm(dict_podr_old[podr]),3) != round(count_user,3):
-                CSQ.custom_request_c(db_kplan,f"""UPDATE {ima_table_jurnal_kplan} SET Примечание = "{count_user}" WHERE Подразделение = "{podr}";""")
+                CSQ.custom_request_c(db_kplan,f"""UPDATE "{ima_table_jurnal_kplan}" SET "Примечание" = '{count_user}' WHERE "Подразделение" = '{podr}';""")
                 fl_dirty = True
                 dict_to_edit[podr] = count_user
     if len(dict_to_add) > 0:
@@ -981,7 +993,7 @@ def reload_jurnal_kplan(dict_podr, res, ima_table_jurnal_kplan,spis_empl,DICT_PO
                     podr.append(8 * podr[1])
 
         list_kol = CSQ.list_of_columns_c(db_kplan, ima_table_jurnal_kplan)[1:]
-        CSQ.custom_request_c(db_kplan,f"""INSERT INTO {ima_table_jurnal_kplan}({", ".join(list_kol)}) 
+        CSQ.custom_request_c(db_kplan,f"""INSERT INTO "{ima_table_jurnal_kplan}" ({", ".join(list_kol)}) 
          VALUES ({CSQ.questions_for_mask(row_empl[0])})""",list_of_lists_c=row_empl)
         fl_dirty = True
         print(f'    Добавлены {dict_to_add}')
@@ -1005,19 +1017,21 @@ def reload_jurnal_kplan(dict_podr, res, ima_table_jurnal_kplan,spis_empl,DICT_PO
                 else:
                     podr.append(8 * podr[1])
         for podr in row_empl:
-            CSQ.custom_request_c(db_kplan,f"""UPDATE {ima_table_jurnal_kplan} SET ({", ".join(tmp_list_kol)}) 
+            CSQ.custom_request_c(db_kplan,f"""UPDATE "{ima_table_jurnal_kplan}" SET ({", ".join(tmp_list_kol)}) 
              = ({CSQ.questions_for_mask(row_empl[0])}) WHERE Подразделение = "{podr[0]}";""",list_of_lists_c=[podr])
             fl_dirty = True
         print(f'    Изменены {dict_to_edit.keys()}')
 
     #==============UPDATE HOLYDAYS+++++++++++++++++
-    dict_holy_old = CSQ.custom_request_c(db_kplan,f"""SELECT * FROM {ima_table_jurnal_kplan} WHERE Пномер = 1""", one=True, rez_dict=True)
+    dict_holy_old = CSQ.custom_request_c(db_kplan,f"""SELECT * FROM "{ima_table_jurnal_kplan}" WHERE "Пномер" = 1""", one=True, rez_dict=True)
     for k,v in dict_holy_old.items():
         if not F.is_date(k,'d_%Y_%m_%d'):
             continue
         date_for_api = F.datetostr(F.strtodate(k,'d_%Y_%m_%d'),"%Y.%m.%d")
         if v != int(res[date_for_api]):
-            CSQ.custom_request_c(db_kplan,f"""UPDATE {ima_table_jurnal_kplan} SET ({k}) = ({int(res[date_for_api])}) WHERE Пномер = 1""")
+            CSQ.custom_request_c(
+                db_kplan,
+                f"""UPDATE "{ima_table_jurnal_kplan}" SET "{k}" = {int(res[date_for_api])} WHERE "Пномер" = 1""")
             print(f'Обновлен выходной {ima_table_jurnal_kplan} - {k} было {v} стало {int(res[date_for_api])}')
             fl_dirty = True
 
@@ -1089,9 +1103,14 @@ def delta_time(nach,konec):
     return round(delta,1)
 
 def get_dict_prof_vid(db_users):
-    custom_request_c = f'''SELECT * FROM professions INNER JOIN vid_rab_po_dolg 
-    ON vid_rab_po_dolg.Вид_работ = professions.вид_работ,
-     group_vid_rab_for_plan ON group_vid_rab_for_plan.name=vid_rab_po_dolg.group_for_plan WHERE Вкл = 1 and group_vid_rab_for_plan.composite = 0'''
+    custom_request_c = f'''
+    SELECT * 
+    FROM professions 
+    INNER JOIN vid_rab_po_dolg 
+        ON vid_rab_po_dolg.Вид_работ = professions.вид_работ
+    INNER JOIN group_vid_rab_for_plan 
+        ON group_vid_rab_for_plan.name = vid_rab_po_dolg.group_for_plan 
+    WHERE Вкл = 1 and group_vid_rab_for_plan.composite = 0'''
     SPIS_prof = CSQ.custom_request_c(db_users, custom_request_c, hat_c=False,rez_dict=True,)
     if SPIS_prof == False:
         return  False
@@ -1107,74 +1126,66 @@ class Data_cls():
 def main():
     print('==================================')
     print('Проверка производственного календаря...')
-    #spis_empl = CSQ.custom_request_c(put_db,"""SELECT * FROM employee""")
-    organizations = CSQ.custom_request_c(CFG.Config.project.db_naryad, f"""SELECT * FROM places""", rez_dict=True)
-    for poki in organizations:
-    spis_empl_live = CSQ.custom_request_c(put_db, """SELECT * FROM employee WHERE Статус = "Работа";""")
-    LIST_DICT_EMPLOYEE_FULL = CMS.list_emploee_full_with_del(put_db)
+    organizations = DDM.Places.object_manager.all()
+    spis_empl_live = CSQ.custom_request_c(put_db, """SELECT * FROM employee WHERE "Статус" = 'Работа';""")
 
-    query = f"""SELECT Кол_во, Пномер, "" AS Прим FROM equipment"""
+    query = f"""SELECT Кол_во, Пномер, '' AS Прим FROM equipment"""
     row_equip = CSQ.custom_request_c(put_db,query,hat_c=False)
 
-    query = f"""SELECT Пномер, "" AS Прим FROM rab_mesta"""
+    query = f"""SELECT Пномер, '' AS Прим FROM rab_mesta"""
     row_rm = CSQ.custom_request_c(put_db,query,hat_c=False)
     DICT_PODRAZD = F.deploy_dict_c(CSQ.custom_request_c(db_kplan, """SELECT * FROM podrazdel """,rez_dict=True),'Имя')
     DICT_MNTS_PLAN = F.deploy_dict_c(CSQ.custom_request_c(db_kplan, """SELECT * FROM mnts_plan """,rez_dict=True),'Дата')
-    custom_request_c = """SELECT 
-         s1.ФИО as ФИО_1см, s1.Должность as Должность_1см, rab_mesta.Время_начала_1, rab_mesta.Время_конца_1,
-         s2.ФИО as ФИО_2см, s2.Должность as Должность_2см, rab_mesta.Время_начала_2, rab_mesta.Время_конца_2,
-         s3.ФИО as ФИО_3см, s3.Должность as Должность_3см, rab_mesta.Время_начала_3, rab_mesta.Время_конца_3
-         FROM rab_mesta
-         INNER JOIN employee s1 ON s1.Пномер == rab_mesta.ФИО_1
-         INNER JOIN employee s2 ON s2.Пномер == rab_mesta.ФИО_2
-         INNER JOIN employee s3 ON s3.Пномер == rab_mesta.ФИО_3"""
-    spis_rab_mesta = CSQ.custom_request_c(put_db, custom_request_c, hat_c=True, rez_dict=True)
-    dict_rab_vrema = dict()
-    for  i in range(len(spis_rab_mesta)):
-        dict_rab_vrema[spis_rab_mesta[i]['ФИО_1см']] = delta_time(spis_rab_mesta[i]["Время_начала_1"],spis_rab_mesta[i]["Время_конца_1"])
-        dict_rab_vrema[spis_rab_mesta[i]['ФИО_2см']] = delta_time(spis_rab_mesta[i]["Время_начала_2"],
-                                                                  spis_rab_mesta[i]["Время_конца_2"])
-        dict_rab_vrema[spis_rab_mesta[i]['ФИО_3см']] = delta_time(spis_rab_mesta[i]["Время_начала_3"],
-                                                                  spis_rab_mesta[i]["Время_конца_3"])
     DICT_PROFESSIONS, DICT_VID_RABOT = get_dict_prof_vid(put_db)
-    #DICT_PROFESSIONS_NICKNAME = F.deploy_dict_c(CSQ.custom_request_c(put_db, f"""SELECT
-    # * FROM group_vid_rab_for_plan WHERE composite = 0;""", rez_dict=True), 'name')
-    tabel_workforce = CMS.load_tabel_workforce(db_kplan,DICT_PROFESSIONS, DICT_VID_RABOT,'name')
-    fl_dirty = False
-    Data_cls.CACHE_EMPLOYEE = {(_['ФИО'], _['ID_ФизЛица'], _['Должность']): _ for _ in LIST_DICT_EMPLOYEE_FULL}
-    for m in months:
-        # ima_table_empl = 'm_' + str(m).replace('-', '_') #04.07.25
-        ima_table_empl_tdz = 'mtdz_' + str(m).replace('-', '_')
-        ima_table_eq = 'eq_' + str(m).replace('-', '_')
-        ima_table_rm = 'rm_' + str(m).replace('-', '_')
-        ima_table_jur_tdz = 'jurnaltdz_' + str(m).replace('-', '_')
-        ima_table_jurnal_kplan = 'm_cld_' + str(m).replace('-', '_')
 
-        month_str = F.datetostr(m,"%Y-%m-%d")
+    for organization in organizations: # type: DDM.Places
+        LIST_DICT_EMPLOYEE_FULL = CMS.list_emploee_full_with_del(put_db, org_name=organization.Имя)
 
-        calendar_dict = calendar.month(m)
+        spis_rab_mesta = CMS.DICT_RC_TBL(CFG.Config.project.db_users)
+        dict_rab_vrema = dict()
+        for  i in range(len(spis_rab_mesta)):
+            dict_rab_vrema[spis_rab_mesta[i]['ФИО_1см']] = delta_time(spis_rab_mesta[i]["Время_начала_1"],spis_rab_mesta[i]["Время_конца_1"])
+            dict_rab_vrema[spis_rab_mesta[i]['ФИО_2см']] = delta_time(spis_rab_mesta[i]["Время_начала_2"],
+                                                                      spis_rab_mesta[i]["Время_конца_2"])
+            dict_rab_vrema[spis_rab_mesta[i]['ФИО_3см']] = delta_time(spis_rab_mesta[i]["Время_начала_3"],
+                                                                      spis_rab_mesta[i]["Время_конца_3"])
+        tabel_workforce = CMS.load_tabel_workforce(db_kplan,DICT_PROFESSIONS, DICT_VID_RABOT,'name',
+                                                   poki=organization.poki)
+        fl_dirty = False
+        Data_cls.CACHE_EMPLOYEE = {(_['ФИО'], _['ID_ФизЛица'], _['Должность']): _ for _ in LIST_DICT_EMPLOYEE_FULL}
+        for m in months:
+            ima_table_empl_tdz = 'mtdz_' + str(m).replace('-', '_')
+            ima_table_eq = 'eq_' + str(m).replace('-', '_')
+            ima_table_rm = 'rm_' + str(m).replace('-', '_')
+            ima_table_jur_tdz = 'jurnaltdz_' + str(m).replace('-', '_')
+            ima_table_jurnal_kplan = 'm_cld_' + str(m).replace('-', '_')
 
-        dirty = check_jurnal_kplan(ima_table_jurnal_kplan, calendar_dict, spis_empl_live,DICT_PODRAZD,DICT_MNTS_PLAN,
-                           month_str,tabel_workforce)
-        if dirty:
-            fl_dirty = True
-        check_empl(ima_table_empl_tdz, LIST_DICT_EMPLOYEE_FULL, calendar_dict, dict_rab_vrema)
-        # check_empl(ima_table_empl,LIST_DICT_EMPLOYEE_FULL,calendar_dict,dict_rab_vrema) # #04.07.25
-        check_eq(ima_table_eq, row_equip, calendar_dict)
-        check_rm(ima_table_rm, row_rm, calendar_dict)
-        check_jurnaltdz(ima_table_jur_tdz, calendar_dict)
+            month_str = F.datetostr(m,"%Y-%m-%d")
+
+            calendar_dict = calendar.month(m)
+
+            dirty = check_jurnal_kplan(ima_table_jurnal_kplan, calendar_dict, spis_empl_live,DICT_PODRAZD,DICT_MNTS_PLAN,
+                               month_str, tabel_workforce)
+            if dirty:
+                fl_dirty = True
+            check_empl(ima_table_empl_tdz, LIST_DICT_EMPLOYEE_FULL, calendar_dict, dict_rab_vrema)
+            check_eq(ima_table_eq, row_equip, calendar_dict)
+            check_rm(ima_table_rm, row_rm, calendar_dict)
+            check_jurnaltdz(ima_table_jur_tdz, calendar_dict)
 
 
-    print('Проверка производственного календаря завершено')
-    if fl_dirty:
-        print('Генерация агрегированной таблицы')
-        if not getattr(CMS, 'agregate_m_cld',False):
-            CMS.agregate_m_cld()
-        print('Генерация агрегированной таблицы завершена')
-    else:
-        print('Генерация агрегированной таблицы не требуется')
+        print('Проверка производственного календаря завершено')
+        if fl_dirty:
+            print('Генерация агрегированной таблицы')
+            if not getattr(CMS, 'agregate_m_cld',False):
+                CMS.agregate_m_cld()
+            print('Генерация агрегированной таблицы завершена')
+        else:
+            print('Генерация агрегированной таблицы не требуется')
 
-    print('==================================')
+        print('==================================')
     calendar.close()
     return
 print('==================================')
+if __name__ == '__main__':
+    main()
