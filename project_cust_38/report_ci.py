@@ -786,17 +786,8 @@ def vibor_sort_c_report_c(self: mywindow, *args):
                 self.ui.le_end_of_period.setText(konec)
                 self.ui.le_start_of_period.setText(nach)
 
-        #self.ui.fr_params_plan.setHidden(False)
-        list_podr = sorted(
-            list(set([_['Подразделение'] for _ in self.Data.ETAP_BY_FIO.values() if _['этап'] not in (None, '') and  _['Компания'] == self.place.Имя])))
-        self.ui.cmb_podrazdelenie.setDisabled(False)
-        self.ui.cmb_podrazdelenie.clear()
-        self.ui.cmb_podrazdelenie.addItem('')
+        refresh_labor_costs_departments(self)
 
-        for podr in list_podr:
-            self.ui.cmb_podrazdelenie.addItem(podr)
-
-        # podrazdel_kod(self)
     if name_otch == 'mk_weight_statistics':
         podrazdel_kod(self)
 
@@ -1131,6 +1122,10 @@ def report_c(self: mywindow,hook_prog_bar=None,  *args):
         if konec == '' or F.is_date(konec) == False:
             CQT.msgbox('Не корректная дата конца')
             return
+        if report_name == 'labor_costs':
+            nach, konec = F.start_end_dates_c(date=nach, vid='d')
+            self.ui.le_start_of_period.setText(nach)
+            self.ui.le_end_of_period.setText(konec)
         nach_dt = F.strtodate(nach)
         konec_dt = F.strtodate(konec)
 
@@ -1281,10 +1276,13 @@ def report_c(self: mywindow,hook_prog_bar=None,  *args):
         self.ui.fr_personal.setHidden(False)
 
     if report_name == 'labor_costs':
+        rez_spis = trudozatraty(self, nach, konec, podrazd, podrazd_key=podrazd_data)
+        if rez_spis is None:
+            CQT.clear_tbl(self.ui.tbl_report_c_filtr)
+            return
         self.ui.fr_params_plan.setHidden(False)
         self.current_podr_text = podrazd
         self.current_podr_data = podrazd_data
-        rez_spis = trudozatraty(self, nach, konec, podrazd)
         self.ui.btn_save_txt.setDisabled(False)
         self.ui.fr_save_txt.setHidden(False)
         self.ui.frame.setHidden(False)
@@ -4504,6 +4502,9 @@ def calendar_click(self, date_start:datetime.datetime=None, date_end:datetime.da
         if name_report == 'monthly_employee_output_report':
             nach = F.start_end_dates_c(date=self.ui.le_end_of_period.text(), vid='m')[0]
             self.ui.le_start_of_period.setText(nach)
+
+    if name_report == 'labor_costs':
+        refresh_labor_costs_departments(self)
 
     if name_report == 'project_report' :
         self.ui.le_start_of_period.setText(F.datetostr(date_start, "%Y-%m-%d 00:00:00"))
@@ -7902,192 +7903,166 @@ def diver_trdz_1c_mes(self, data_nach, data_kon, podrazd='-', *args):
 
     return rez_jur, fnc_oform
 
+def _labor_costs_staff(self, day: datetime.date):
+    next_day = (day + timedelta(hours=23, minutes=59)).isoformat()
+    query = """
+        WITH contracts AS (
+            SELECT h.*, ROW_NUMBER() OVER (
+                PARTITION BY h."ФизическоеЛицо_Key", h."Сотрудник_Key"
+                ORDER BY h."Период" DESC, h.id DESC
+            ) AS contract_rank
+            FROM "КадроваяИстория" h
+            WHERE h."Организация_Key" = ? AND h."Период" < ?
+              AND h."Событие" <> 'Неподтвержденные данные'
+        ), staff AS (
+            SELECT c.*, ROW_NUMBER() OVER (
+                PARTITION BY c."ФизическоеЛицо_Key"
+                ORDER BY c."Период" DESC, c.id DESC
+            ) AS staff_rank
+            FROM contracts c
+            WHERE c.contract_rank = 1 
+        )
+        SELECT p."Наименование" AS "ФИО", s."ФизическоеЛицо_Key" AS "ID_ФизЛица",
+               d."Наименование" AS "Подразделение", d."Подразделение_Key",
+               COALESCE(j."Наименование", '') AS "Должность"
+        FROM staff s
+        INNER JOIN "ФизическиеЛица" p ON p."ФизическоеЛицо_Key" = s."ФизическоеЛицо_Key"
+         JOIN "Подразделения" d ON d."Подразделение_Key" = s."Подразделение_Key"
+            AND d."Организация_poki" = ?
+        LEFT JOIN "Должности" j ON j."Ref_Key" = s."Должность_Key"
+            AND j."Организация_Key" = s."Организация_Key"
+            AND j."Подразделение_Key" = s."Подразделение_Key"
+        WHERE s.staff_rank = 1
+        ORDER BY p."Наименование"
+    """
+    return CSQ.custom_request_c(self.bd_users, query, rez_dict=True,
+                                list_of_lists_c=[[self.place.Организация_Key, next_day, self.place.poki]])
+
+
+def refresh_labor_costs_departments(self, *args):
+    if CQT.CustLabel(self.ui.lbl_sort_c_report).get_user_data() != 'labor_costs':
+        return
+    date_start = self.ui.le_start_of_period.text()
+    date_end = self.ui.le_end_of_period.text()
+    rows = []
+    if F.is_date(date_start) and F.is_date(date_end):
+        day = F.strtodate(date_start).date()
+        if day == F.strtodate(date_end).date():
+            rows = _labor_costs_staff(self, day)
+    cmb = self.ui.cmb_podrazdelenie
+    selected_key = cmb.currentData(QtCore.Qt.UserRole)
+    with QtCore.QSignalBlocker(cmb):
+        cmb.clear()
+        cmb.addItem('')
+        for name, key in sorted({(row['Подразделение'], row['Подразделение_Key']) for row in rows or []}):
+            cmb.addItem(name, key)
+        cmb.setCurrentIndex(max(0, cmb.findData(selected_key)))
+        cmb.setDisabled(False)
+
+
 @CQT.onerror
-def trudozatraty(self, data_nach, data_kon, podrazd='-', *args):
+def trudozatraty(self, data_nach, data_kon, podrazd='-', *args, podrazd_key=None):
     LIST_UNCHECK_PROF = ['Оператор лазерных установок', 'Инженер-технолог']
-    LIST_DELETE_PROF = ['Мастер цеха', 'Старший мастер цеха']
-
-    @CQT.onerror
-    def check_master(self, dolg, fio, *args):
-        fiod = fio + " " + dolg
-        if dolg in LIST_DELETE_PROF:
-            return True
-        fl_master = False
-        for rc in self.DICT_RC_FULL.keys():
-            if self.DICT_RC_FULL[rc]['ФИО_1см'] == fiod or self.DICT_RC_FULL[rc]['ФИО_2см'] == fiod or \
-                    self.DICT_RC_FULL[rc]['ФИО_3см'] == fiod:
-                if 'мастер' in self.DICT_RC_FULL[rc]['Прозвище'].lower():
-                    fl_master = True
-                    break
-        if fl_master:
-            return True
-        return False
-
-    @CQT.onerror
-    def min_za_den_tabel(self, fiod, data, *args):
-        name_table = F.datetostr(F.strtodate(data), 'mtdz_%Y_%m_01')
-        day = F.datetostr(F.strtodate(data), 'd_%Y_%m_%d')
-        custom_request_c = f'''SELECT "{day}" FROM "{name_table}" WHERE ФИО LIKE "{fiod}%%"; '''
-        rez = CSQ.custom_request_c(F.bdcfg("BD_users"), custom_request_c)
-        if rez == False or len(rez) == 1:
-            return "Не найден"
-        summ = 0
-        for i in range(1, len(rez)):
-            summ += rez[i][0]
-        return summ * 60
-
-    @CQT.onerror
-    def den_tabel(self, data, *args)->dict[dict]:
-        name_table = F.datetostr(F.strtodate(data), 'mtdz_%Y_%m_01')
-        custom_request_c = f'''SELECT "Пномер", "ФИО", "Примечание" FROM {name_table} WHERE "Пномер" > 2; '''
-        rez = CSQ.custom_request_c(F.bdcfg("BD_users"), custom_request_c, rez_dict=True)
-        if rez == False or len(rez) == 1:
-            return "Не найден"
-
-        dict_users = dict()
-        for it in rez:
-            fio = ' '.join(it['ФИО'].split(' ')[:3])
-            if fio in dict_users:
-                dict_users[fio]['ФИО'] = it['ФИО']
-                if it['Примечание'] == '':
-                    dict_users[fio]['Примечание'] = ''
-            else:
-                dict_users[fio] = it
-        return dict_users
-
-    self.PROC_OTKL_TRUDOZATRAT = [85, 110]
-    query = CSQ.SqlQuery(
-        sqlite=f"""SELECT ФИО, "" as Должность, "" as Подразделение, "" as Режим,  sum(Подытог) AS "Сумм_Минут",
-          sum(Подытог_нормы) AS "Сумм_Минут_нормы" ,  sum(Минут_выгружено_ЕРП) AS "Минут_выгружено_ЕРП", 
-         Пномер, Номенклатура, Номер_заказа, Номер_проекта 
-        FROM (SELECT jurnal.ФИО, jurnal.Подытог, jurnal.Подытог_нормы, jurnal.Минут_выгружено_ЕРП, mk.Пномер, 
-        mk.Номенклатура, mk.Номер_заказа, mk.Номер_проекта 
-         FROM jurnal INNER JOIN naryad ON jurnal.Номер_наряда = naryad.Пномер 
-         INNER JOIN mk ON mk.Пномер = naryad.Номер_мк
-         LEFT JOIN plan ON plan.Пномер = mk.НомКплан AND plan.poki = {self.place.poki}
-        WHERE jurnal.Подытог <> 0 AND jurnal.Статус = 'Начат' 
-        and datetime(jurnal.Дата) > datetime("{data_nach}") 
-        and datetime(jurnal.Дата) <= datetime("{data_kon}")) GROUP BY ФИО;""",
-        postgres=f"""SELECT 
-            "ФИО", 
-            '' as "Должность", 
-            '' as "Подразделение", 
-            '' as "Режим",  
-            SUM("Подытог") AS "Сумм_Минут",
-            SUM("Подытог_нормы") AS "Сумм_Минут_нормы" ,  
-            SUM("Минут_выгружено_ЕРП") AS "Минут_выгружено_ЕРП", 
-            "Пномер", 
-            "Номенклатура", 
-            "Номер_заказа", 
-            "Номер_проекта" 
-        FROM (
-            SELECT "jurnal"."ФИО", "jurnal"."Подытог", "jurnal"."Подытог_нормы", "jurnal"."Минут_выгружено_ЕРП", "mk"."Пномер", 
-                "mk"."Номенклатура", "mk"."Номер_заказа", "mk"."Номер_проекта" 
-            FROM jurnal 
-            INNER JOIN naryad ON jurnal."Номер_наряда" = naryad."Пномер" 
-            INNER JOIN mk ON mk."Пномер" = naryad."Номер_мк"
-            LEFT JOIN plan ON plan."Пномер" = mk."НомКплан" AND plan.poki = {self.place.poki}
-            WHERE jurnal."Подытог" <> 0 AND jurnal."Статус" = 'Начат' 
-                and ("jurnal"."Дата")::timestamp > ('{data_nach}')::timestamp 
-                and ("jurnal"."Дата")::timestamp <= ('{data_kon}')::timestamp
-        ) 
-        GROUP BY "ФИО";""",
-    )
-    rez_jur = CSQ.custom_request_c(self.bd_naryad, query, hat_c=True, rez_dict=True, attach_dbs=self.db_kplan)
-    set_mk = set()
-
+    day = F.strtodate(data_nach).date()
+    staff = _labor_costs_staff(self, day)
     cmb = self.ui.cmb_gant_tochnost_dat
     cmb.setEnabled(True)
     cmb.clear()
     cmb.addItem('')
-    rez = []  # set([self.Data.ETAP_BY_FIO[_['ФИО']]['Подразделение'] for _ in rez_jur])
-    #[_ for _ in rez_jur if 'Каминский' in _['ФИО']]
+    if staff is False or staff is None:
+        CQT.msgbox('Не удалось получить кадровую историю для отчёта')
+        return
+    field = 'Подразделение_Key' if podrazd_key else 'Подразделение'
+    selected = podrazd_key or podrazd
+    staff = [row for row in staff if row[field] == selected]
+    if not staff:
+        CQT.msgbox('В подразделении нет сотрудников по кадровой истории на выбранный день')
+        return
 
-    dict_users = den_tabel(self, data_nach)
-    #[_ for _ in dict_users.values() if 'Ефремов Ан' in _['ФИО']]
-    #[_ for _ in rez_jur if 'Ефремов Ан' in _['ФИО']]
-    for fio_str, item_mtdz in dict_users.items():
-        fiod_mtdz = item_mtdz['ФИО']
-        prim = item_mtdz['Примечание']
-        fio_mtdz = ' '.join(fiod_mtdz.split(" ")[:3])
-        dolgn_mtdz = ' '.join(fiod_mtdz.split(" ")[3:])
-        if fio_mtdz not in self.DICT_EMPLOEE_FULL_WITH_DEL:
-            continue
-        # obj_user = CMS.Emploee_usr(fio_mtdz,self.bd_users)
-        # fl_dissmissed = obj_user.is_dismissed_now(dolgn_mtdz,data_nach)
-        # if fl_dissmissed:
-        #    continue
-        if fio_mtdz in self.Data.ETAP_BY_FIO:
-            if self.Data.ETAP_BY_FIO[fio_mtdz]['Компания'] != self.place.Имя:
-                continue
-            if self.Data.ETAP_BY_FIO[fio_mtdz]['Подразделение'] != podrazd:
-                continue
-        else:
-            continue
-        minyt = min_za_den_tabel(self, fio_mtdz, data_nach)
-        
-        state = CEMOJ.EmojiMain.ПерсоналРоли.active.symbol
-        if prim == 'Увольнение':
-            state = CEMOJ.EmojiMain.ПерсоналРоли.fired.symbol
+    day_start = f'{day.isoformat()} 00:00:00'
+    day_end = f'{(day + timedelta(days=1)).isoformat()} 00:00:00'
+    journal_query = """
+        WITH totals AS (
+            SELECT j."ФИО", SUM(j."Подытог") AS "Сумм_Минут",
+                   SUM(j."Подытог_нормы") AS "Сумм_Минут_нормы",
+                   SUM(j."Минут_выгружено_ЕРП") AS "Минут_выгружено_ЕРП",
+                   MIN(m."Пномер") AS "Пномер"
+            FROM jurnal j
+            INNER JOIN naryad n ON j."Номер_наряда" = n."Пномер"
+            INNER JOIN mk m ON m."Пномер" = n."Номер_мк"
+            WHERE j."Подытог" <> 0 AND j."Статус" = 'Начат'
+              AND {journal_date} >= {day_start} AND {journal_date} < {day_end}
+            GROUP BY j."ФИО"
+        )
+        SELECT t.*, m."Номенклатура", m."Номер_заказа", m."Номер_проекта"
+        FROM totals t
+        INNER JOIN mk m ON m."Пномер" = t."Пномер"
+    """
+    query = CSQ.SqlQuery(
+        sqlite=journal_query.format(journal_date='datetime(j."Дата")', day_start='datetime(?)', day_end='datetime(?)'),
+        postgres=journal_query.format(journal_date='j."Дата"::timestamp', day_start='?::timestamp', day_end='?::timestamp'),
+    )
+    rez_jur = CSQ.custom_request_c(self.bd_naryad, query, rez_dict=True, list_of_lists_c=[[day_start, day_end]])
+    if rez_jur is False or rez_jur is None:
+        CQT.msgbox('Не удалось получить журнал работ для отчёта')
+        return
 
-        fl = False
-        for i in range(len(rez_jur)):
-            fio = rez_jur[i]['ФИО']
-            if fio == fio_mtdz:
-                fl = True
-                rez_jur[i]["Табель_Минут"] = minyt
-                if F.is_numeric(minyt) and minyt > 0:
-                    rez_jur[i]["МЕС_час"] = str(round(rez_jur[i]["Сумм_Минут"] / 60, 3)).replace('.', ',')
-                    rez_jur[i]["Соответствие_%"] = round(rez_jur[i]["Сумм_Минут"] / rez_jur[i]["Табель_Минут"] * 100)
-                else:
-                    rez_jur[i]["МЕС_час"] = '0'
-                    rez_jur[i]["Соответствие_%"] = 0
-                if rez_jur[i]["ФИО"] in self.DICT_EMPLOEE_FULL_WITH_DEL:
-                    rez_jur[i]["Подразделение"] = self.DICT_EMPLOEE_FULL_WITH_DEL[rez_jur[i]["ФИО"]]["Подразделение"]
-                    rez_jur[i]["Режим"] = self.DICT_EMPLOEE_FULL_WITH_DEL[rez_jur[i]["ФИО"]]["Режим"]
-                    rez_jur[i]["Должность"] = self.DICT_EMPLOEE_FULL_WITH_DEL[rez_jur[i]["ФИО"]]["Должность"]
-                if rez_jur[i]["Должность"] in LIST_UNCHECK_PROF:
-                    rez_jur[i]["Соответствие_%"] = 100
-                set_mk.add("|".join([str(rez_jur[i]["Пномер"]), rez_jur[i]["Номенклатура"], rez_jur[i]["Номер_заказа"],
-                                     rez_jur[i]["Номер_проекта"]]))
-                if rez_jur[i]["Сумм_Минут_нормы"] >0:
-                    rez_jur[i]["Минут_выгружено_ЕРП"] = \
-                        f'{rez_jur[i]["Минут_выгружено_ЕРП"]}({
-                        round(rez_jur[i]["Минут_выгружено_ЕРП"]/rez_jur[i]["Сумм_Минут_нормы"]*100)
-                        }%)'
-                else:
-                    rez_jur[i]["Минут_выгружено_ЕРП"] = f'0(0%)'
+    name_table = day.strftime('mtdz_%Y_%m_01')
+    name_column = day.strftime('d_%Y_%m_%d')
+    tabel = CSQ.custom_request_c(self.bd_users, f'''
+        SELECT "ФИО", "{name_column}" AS "Часы"
+        FROM "{name_table}" WHERE "Пномер" > 2
+    ''', rez_dict=True)
+    names = {row['ФИО'] for row in staff}
+    minutes_by_name = defaultdict(int)
+    for row in tabel or []:
+        name = (row['ФИО'] or '').strip()
+        while name and name not in names:
+            name = name.rpartition(' ')[0].rstrip()
+        if name and F.is_numeric(row['Часы']):
+            minutes_by_name[name] += F.valm(row['Часы']) * 60
 
-                rez.append({'': state,
-                            'ФИО': fio,
-                            'Должность': rez_jur[i]["Должность"],
-                            'Подразделение': rez_jur[i]["Подразделение"],
-                            'Режим': rez_jur[i]["Режим"],
-                            'Сумм_Минут': rez_jur[i]["Сумм_Минут"],
-                            'Табель_Минут': rez_jur[i]["Табель_Минут"],
-                            'МЕС_час': rez_jur[i]["МЕС_час"],
-                            'Соответствие_%': rez_jur[i]["Соответствие_%"],
-                            'Минут_выгружено_ЕРП': rez_jur[i]["Минут_выгружено_ЕРП"]}
-                           )
-                break
-        if fl == False:
-            rez.append({'': state,
-                'ФИО': fio_mtdz,
-                        'Должность': dolgn_mtdz,
-                        'Подразделение': "",
-                        'Режим': "",
-                        'Сумм_Минут': 0,
-                        'Табель_Минут': minyt,
-                        'МЕС_час': 0,
-                        'Соответствие_%': 0,
-                        'Минут_выгружено_ЕРП':'0(0%)'}
-                       )
-    
-    if len(rez[0]) > 3:
-        rez = F.sort_by_column_c(rez, 'Соответствие_%')
-    rez = F.list_of_dicts_to_list_of_lists(rez)
-    cmb.addItems(list(set_mk))
-    return rez
+    self.PROC_OTKL_TRUDOZATRAT = [85, 110]
+    journal_by_name = {row['ФИО']: row for row in rez_jur}
+    set_mk = set()
+    rez = []
+    for user in staff:
+        fio = user['ФИО']
+        minyt = minutes_by_name.get(fio, 'Не найден')
+        current_user = self.DICT_EMPLOEE_FULL_WITH_DEL.get(fio, {})
+        mode = ''
+        if current_user.get('ID_ФизЛица') == user['ID_ФизЛица'] and current_user.get('Компания') == self.place.Имя:
+            mode = current_user.get('Режим', '')
+        work = journal_by_name.get(fio)
+        summ_min = 0
+        mes_hours = 0
+        percentage = 0
+        erp_text = '0(0%)'
+        if work:
+            summ_min = work['Сумм_Минут']
+            if F.is_numeric(minyt) and minyt > 0:
+                mes_hours = str(round(summ_min / 60, 3)).replace('.', ',')
+                percentage = round(summ_min / minyt * 100)
+            if user['Должность'] in LIST_UNCHECK_PROF:
+                percentage = 100
+            set_mk.add('|'.join(str(work[key] or '') for key in ('Пномер', 'Номенклатура', 'Номер_заказа', 'Номер_проекта')))
+            norm = work['Сумм_Минут_нормы'] or 0
+            if norm > 0:
+                erp_min = work['Минут_выгружено_ЕРП'] or 0
+                erp_text = f'{erp_min}({round(erp_min / norm * 100)}%)'
+        rez.append({'': CEMOJ.EmojiMain.ПерсоналРоли.active.symbol,
+                    'ФИО': fio,
+                    'Должность': user['Должность'],
+                    'Подразделение': user['Подразделение'],
+                    'Режим': mode,
+                    'Сумм_Минут': summ_min,
+                    'Табель_Минут': minyt,
+                    'МЕС_час': mes_hours,
+                    'Соответствие_%': percentage,
+                    'Минут_выгружено_ЕРП': erp_text})
+    rez = F.sort_by_column_c(rez, 'Соответствие_%')
+    cmb.addItems(sorted(set_mk))
+    return F.list_of_dicts_to_list_of_lists(rez)
 
 
 @CQT.onerror

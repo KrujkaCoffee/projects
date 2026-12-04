@@ -236,6 +236,8 @@ class mywindow(QtWidgets.QMainWindow):
 
         # ================CALENDAR===================================
         self.ui.calendarWidget.clicked.connect(lambda : OTCH.calendar_click(self))
+        self.ui.le_start_of_period.editingFinished.connect(lambda: OTCH.refresh_labor_costs_departments(self))
+        self.ui.le_end_of_period.editingFinished.connect(lambda: OTCH.refresh_labor_costs_departments(self))
 
         # ++++++++++++++++++++++++++++++++++++++++++++
 
