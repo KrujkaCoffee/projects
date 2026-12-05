@@ -88,26 +88,3 @@ def employee_output(response: Response, month: str = Query(min_length=7, max_len
         result['rows'] = [{field: row[field] for field in fields} for row in report['rows']]
         result['average_clean_percent'] = report['average_clean_percent']
     return result
-
-
-@router.get('/monthly-source', dependencies=[Depends(require_report_token)])
-def monthly_source(response: Response, period: str = Query(min_length=7, max_length=7)):
-    if re.fullmatch(r'[0-9]{4}-(0[1-9]|1[0-2])', period) is None or period < '2000-01':
-        raise HTTPException(status_code=422, detail='MES_INVALID_PERIOD')
-
-    now = moscow_now()
-    cutoff = now.replace(day=1, hour=5, minute=0, second=0, microsecond=0)
-    if now < cutoff:
-        cutoff -= timedelta(days=1)
-    if period >= cutoff.strftime('%Y-%m'):
-        raise HTTPException(status_code=409, detail='MES_PERIOD_NOT_CLOSED')
-
-    try:
-        from monthly_source import load_monthly_source
-
-        result = load_monthly_source(period, now.date())
-    except Exception as error:
-        logger.error('MES monthly source failed for %s (%s)', period, type(error).__name__)
-        raise HTTPException(status_code=503, detail='MES_MONTHLY_SOURCE_UNAVAILABLE') from None
-    response.headers['Cache-Control'] = 'no-store'
-    return result
