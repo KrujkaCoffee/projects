@@ -759,7 +759,7 @@ def employee_month_positions(history, days):
         contract = row['Сотрудник_Key']
         fio = (row['ФИО'] or '').strip()
         profession = (row['Должность'] or '').strip()
-        label = ' '.join(f'{fio} {profession}'.split()) if fio and profession not in ('', '-', '+') else None
+        label = ' '.join(f'{fio} {profession}'.split()) if fio and profession else None
         if label:
             known[label].add(person)
         if person and contract:
@@ -805,17 +805,9 @@ def reload_tbl_employee(ima_table_empl, history, res, today):
     raw_attendance = load_employee_attendance(days[0]) if sync_fact else []
     confirmed = set()
     incomplete = set()
-    invalid_rows = 0
-    empty_ref = '00000000-0000-0000-0000-000000000000'
     totals = defaultdict(lambda: [0] * len(days))
     for item in raw_attendance or []:
-        if not isinstance(item, dict):
-            invalid_rows += 1
-            continue
         key = (item.get('Ref_Физлица'), item.get('Ref'))
-        if any(not isinstance(ref, str) or ref.strip() in ('', empty_ref) for ref in key):
-            invalid_rows += 1
-            continue
         hours = [item.get(f'Часов{day.day}') for day in days]
         dates = slots.get(key, {})
         if key in confirmed or any(not isinstance(value, (int, float)) or
@@ -827,7 +819,6 @@ def reload_tbl_employee(ima_table_empl, history, res, today):
             if day in dates:
                 totals[dates[day]][i] += value
     confirmed.difference_update(incomplete)
-    incomplete_count = len(incomplete) + invalid_rows
 
     stored = CSQ.custom_request_c(put_db, f'''
         SELECT * FROM "{ima_table_empl}" WHERE "Пномер" > 2 ORDER BY "Пномер"
@@ -890,7 +881,7 @@ def reload_tbl_employee(ima_table_empl, history, res, today):
         if done is False or done is None:
             print(f'[user_calendar] Значения {ima_table_empl} не обновлены')
             return
-    if not sync_fact or (raw_attendance and not incomplete_count):
+    if not sync_fact or (raw_attendance and not incomplete):
         for label in known.keys() - positions.keys():
             if len(known[label]) == 1:
                 to_delete.extend(row for row in by_label.get(label, []) if is_empty(row))
@@ -901,8 +892,8 @@ def reload_tbl_employee(ima_table_empl, history, res, today):
             WHERE "Пномер" = ? AND "Пномер" > 2 AND "ФИО" = ?
               AND COALESCE("Примечание", '') IN ('', 'Увольнение') AND {empty_days}
         ''', list_of_lists_c=[[row['Пномер'], row['ФИО']] for row in to_delete])
-    if incomplete_count or conflicts:
-        print(f'[user_calendar] {ima_table_empl}: неполных назначений 1С {incomplete_count}, конфликтных строк {conflicts}')
+    if incomplete or conflicts:
+        print(f'[user_calendar] {ima_table_empl}: неполных назначений 1С {len(incomplete)}, конфликтных строк {conflicts}')
     # if report:
     #     CB24.B24Sender().send_msg_table_by_action(
     #         action='Корректировки данных', title='Обновление табеля МЕС', tbl=report,
