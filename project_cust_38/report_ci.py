@@ -6,6 +6,7 @@ import os
 import pickle
 import pprint
 from collections import defaultdict
+from math import isfinite
 from statistics import mean
 import project_cust_38.Cust_Functions as F
 import project_cust_38.Zamechaniya as ZMCH
@@ -1312,7 +1313,7 @@ def report_c(self: mywindow,hook_prog_bar=None,  *args):
         self.ui.fr_save_txt.setHidden(False)
         self.ui.btn_save_txt.setText(f'Выгрузить в ЕРП')
         self.ui.le_path_save.setEnabled(False)
-        self.ui.btn_save_txt.setDisabled(False)
+        self.ui.btn_save_txt.setDisabled(not getattr(self, "_employee_output_ktu_ready", False))
     if report_name == 'current_work':
         rez_spis = tekush_raboty(self, podrazd)
     if report_name == 'weekly_output_shipping_schedule':
@@ -5855,11 +5856,20 @@ def vir_otgr(self, data_nach, data_kon, etap, conn, conn_mat, *args):
 
 @CQT.onerror
 def upload_kty_into_erp(self:mywindow):
+    if not getattr(self, "_employee_output_ktu_ready", False):
+        CQT.msgbox('Выгрузка КТУ недоступна до сверки расчёта выработки')
+        return
     BASE_MSG_COMMENT = f'|внесено авт. из МЕС'
     STORE = self.DTCLS.ReferenceStore
     nach =  self.ui.le_start_of_period.text()
     if not F.is_date(nach):
         CQT.msgbox(f'Некорректный формат даты')
+        return
+    expected_period = F.datetostr(F.strtodate(nach), "%Y-%m")
+    current_scope = (expected_period, self.USER_CONFIG.Organization['Значение'],
+                     self.ui.cmb_podrazdelenie.currentText().strip())
+    if current_scope != self._employee_output_ktu_scope:
+        CQT.msgbox('Сформируйте отчёт за выбранный период и подразделение перед выгрузкой КТУ')
         return
     date_erp_str = F.dateStrToStr(nach,format_out="ДАТАВРЕМЯ(%Y, %m, %d, %H, %M, %S)")
     date_denided = 'ДанныеДляРасчетаЗарплаты.ДатаЗапрета КАК ДатаЗапрета'
@@ -6088,11 +6098,347 @@ def upload_kty_into_erp(self:mywindow):
 
     pass
 
+def _employee_output_select(db, query, *parameters):
+    kwargs = {"list_of_lists_c": [list(parameters)]} if parameters else {}
+    try:
+        rows = CSQ.custom_request_c(db, query, rez_dict=True, **kwargs)
+    except Exception as exc:
+        raise RuntimeError("Не удалось прочитать данные отчёта выработки") from exc
+    if not isinstance(rows, list):
+        raise RuntimeError("Не удалось прочитать данные отчёта выработки")
+    return rows
+
+
+def _employee_output_name(value):
+    return " ".join((value or "").split()).casefold()
+
+
+def _employee_output_history(db_users, days):
+    history = _employee_output_select(db_users, '''
+        SELECT h."ФизическоеЛицо_Key" AS employee_id, h."Сотрудник_Key" AS contract_id,
+               h."Организация_Key" AS organization_id, h."Подразделение_Key" AS department_id, h."Период" AS period,
+               h."Событие" AS event, p."Наименование" AS fio, j."Наименование" AS profession
+        FROM "КадроваяИстория" h
+        LEFT JOIN "ФизическиеЛица" p ON p."ФизическоеЛицо_Key" = h."ФизическоеЛицо_Key"
+        LEFT JOIN "Должности" j ON j."Ref_Key" = h."Должность_Key"
+            AND j."Организация_Key" = h."Организация_Key"
+            AND j."Подразделение_Key" = h."Подразделение_Key"
+        WHERE h."Событие" <> 'Неподтвержденные данные'
+          AND SUBSTR(CAST(h."Период" AS TEXT), 1, 10) <= ?
+        ORDER BY h."Период", h.id
+    ''', days[-1].isoformat())
+    names = {}
+    contracts = defaultdict(list)
+    for row in history:
+        employee_id = row["employee_id"]
+        if not employee_id:
+            continue
+        if row["fio"]:
+            names[employee_id] = " ".join(row["fio"].split())
+        if row["contract_id"]:
+            day = datetime.date.fromisoformat(str(row["period"])[:10])
+            contracts[employee_id, row["contract_id"]].append((day, row))
+
+    slots = defaultdict(lambda: defaultdict(set))
+    contract_slots = defaultdict(dict)
+    for (employee_id, contract_id), states in contracts.items():
+        position = None
+        index = 0
+        for day in days:
+            while index < len(states) and states[index][0] <= day:
+                position = states[index]
+                index += 1
+            if position is None:
+                continue
+            position_day, row = position
+            if row["event"] == "Увольнение" and position_day != day:
+                continue
+            profession = " ".join((row["profession"] or "").split())
+            assignment = (row["organization_id"], row["department_id"],
+                          profession if profession not in ("-", "+") else "")
+            slots[employee_id][day].add(assignment)
+            contract_slots[employee_id, contract_id][day] = assignment
+    return names, slots, contract_slots
+
+
+def build_employee_output_report(
+    period: str, *, db_users, db_naryad, organization: str, department: str, attendance_1c=None
+):
+    """Сформировать чистую месячную выработку по подтверждённым нарядам и табелю.
+
+    Расчёт выполняет только SELECT. Граница рабочего дня — 05:00.
+    Отсутствие табеля и неоднозначное распределение часов блокируют итог.
+    """
+    try:
+        start = DT.strptime(period, "%Y-%m").replace(hour=5)
+        if start.strftime("%Y-%m") != period:
+            raise ValueError(period)
+    except (TypeError, ValueError):
+        raise ValueError("Период должен быть в формате ГГГГ-ММ") from None
+    if not isinstance(organization, str) or not organization.strip():
+        raise ValueError("Не указана организация")
+    if not isinstance(department, str) or not department.strip():
+        raise ValueError("Не указано подразделение")
+    finish = start + relativedelta(months=1)
+    days = [(start + timedelta(days=index)).date() for index in range((finish - start).days)]
+
+    places = _employee_output_select(db_naryad, '''
+        SELECT poki, "Организация_Key" AS organization_key FROM places WHERE "Имя" = ?
+    ''', organization)
+    if len(places) != 1 or not places[0]["organization_key"]:
+        raise ValueError(f"Не найдена организация {organization!r}")
+    place = places[0]
+    departments = _employee_output_select(db_users, '''
+        SELECT "Подразделение_Key" AS department_id, "Наименование" AS department
+        FROM "Подразделения"
+        WHERE "Организация_poki" = ? AND TRIM("Наименование") = ?
+    ''', place["poki"], department.strip())
+    if len(departments) != 1 or not departments[0]["department_id"]:
+        raise ValueError(f"Не найдено подразделение {department!r} организации {organization!r}")
+    department_id = departments[0]["department_id"]
+    organization_key = place["organization_key"]
+    names, slots, contract_slots = _employee_output_history(db_users, days)
+    aliases = defaultdict(set)
+    for person, fio in names.items():
+        aliases[person].add(_employee_output_name(fio))
+    employee = _employee_output_select(db_users, '''
+        SELECT "ФИО" AS fio, "ID_ФизЛица" AS employee_id, "Компания" AS organization,
+               "Подразделение" AS department
+        FROM employee ORDER BY "Пномер"
+    ''')
+    current_scope = {}
+    for row in employee:
+        person = row["employee_id"]
+        if person and row["fio"]:
+            aliases[person].add(_employee_output_name(row["fio"]))
+            names.setdefault(person, " ".join(row["fio"].split()))
+            current_scope[person] = (row["organization"], _employee_output_name(row["department"]))
+    identity_by_name = defaultdict(set)
+    for person, person_names in aliases.items():
+        for alias in person_names:
+            identity_by_name[alias].add(person)
+    scope = {
+        person for person, assignments in slots.items()
+        if any((org, unit) == (organization_key, department_id)
+               for day_slots in assignments.values() for org, unit, _ in day_slots)
+    }
+    known_current_scope = {
+        person for person, location in current_scope.items()
+        if location == (organization, _employee_output_name(department))
+    }
+
+    table_name = start.strftime("mtdz_%Y_%m_01")
+    table = _employee_output_select(db_users, f'''
+        SELECT * FROM "{table_name}" WHERE "Пномер" > 2 ORDER BY "Пномер"
+    ''')
+    table_by_label = defaultdict(list)
+    for row in table:
+        table_by_label[_employee_output_name(row["ФИО"])].append(row)
+
+    events = _employee_output_select(db_naryad, '''
+        SELECT j."ФИО" AS fio, j."Дата" AS event_time, j."Статус" AS status,
+               j."Номер_наряда" AS order_id, j."Подытог_нормы" AS started_norm,
+               n."Твремя" AS norm_minutes, n."Коэфф_сложности" AS complexity,
+               n."Норма_времени" AS astronomical_minutes, m."Пномер" AS card_id
+        FROM jurnal j
+        JOIN naryad n ON n."Пномер" = j."Номер_наряда"
+        LEFT JOIN mk m ON m."Пномер" = n."Номер_мк"
+        WHERE j."Дата" >= ? AND j."Дата" < ? AND n."Подтвержд_вып" = 1
+          AND EXISTS (
+              SELECT 1 FROM "коды_веплана_для_наряда" k
+              WHERE k.poki = ? AND k.code = n."Внеплан" AND k.name <> 'НеподтвержденныйВнеплан'
+          )
+        ORDER BY j."Дата", j."Пномер"
+    ''', start.isoformat(sep=" "), finish.isoformat(sep=" "), place["poki"])
+
+    issues = {}
+    person_issues = defaultdict(set)
+
+    def add_issue(code, person=None, day=None):
+        key = code, person, day
+        if key not in issues:
+            issue = {"code": code}
+            if person is not None:
+                issue["employee_id"] = person
+                person_issues[person].add(code)
+            if day is not None:
+                issue["date"] = day.isoformat()
+            issues[key] = issue
+
+    events_by_person = defaultdict(list)
+    unresolved_names = set()
+    for event in events:
+        name = _employee_output_name(event["fio"])
+        people = identity_by_name[name]
+        scoped_people = people & (scope | known_current_scope)
+        if not people and event["status"] == "Завершен":
+            unresolved_names.add(name)
+        if not scoped_people:
+            continue
+        event_time = event["event_time"]
+        if not isinstance(event_time, DT):
+            event_time = DT.fromisoformat(event_time)
+        day = (event_time - timedelta(hours=5)).date()
+        day_people = {
+            person for person in people
+            if any(org == organization_key for org, _, _ in slots.get(person, {}).get(day, set()))
+        }
+        if len(day_people) != 1:
+            if event["status"] == "Завершен":
+                for person in scoped_people:
+                    add_issue("AMBIGUOUS_JOURNAL_NAME" if day_people else "UNRESOLVED_JOURNAL_DEPARTMENT",
+                              person, day)
+            continue
+        person = next(iter(day_people))
+        if person not in scoped_people:
+            continue
+        day_slots = slots[person].get(day, set())
+        units = {unit for org, unit, _ in day_slots if org == organization_key}
+        if not units or units == {None} or (department_id in units and len(units) > 1):
+            if event["status"] == "Завершен":
+                add_issue("UNRESOLVED_JOURNAL_DEPARTMENT", person, day)
+            continue
+        if units == {department_id}:
+            events_by_person[person].append(event)
+
+    def acceptable_number(value):
+        return isinstance(value, (int, float)) and isfinite(value) and value >= 0
+
+    expected_hours = defaultdict(lambda: defaultdict(float))
+    if attendance_1c is not None:
+        supplied = defaultdict(list)
+        for item in attendance_1c:
+            person, contract = item.get("Ref_Физлица"), item.get("Ref")
+            supplied[person, contract].append(item)
+            if person in events_by_person:
+                assignments = contract_slots.get((person, contract), {})
+                for day in days:
+                    value = item.get(f"Часов{day.day}")
+                    if day not in assignments and acceptable_number(value) and value > 0:
+                        add_issue("UNRESOLVED_ERP_CONTRACT", person, day)
+        for (person, contract), assignments in contract_slots.items():
+            if person not in events_by_person:
+                continue
+            department_days = [(day, profession) for day, (org, unit, profession) in assignments.items()
+                               if (org, unit) == (organization_key, department_id)]
+            if not department_days:
+                continue
+            matches = supplied[person, contract]
+            if len(matches) != 1:
+                add_issue("MISSING_ERP_ATTENDANCE" if not matches else "DUPLICATE_ERP_ATTENDANCE", person)
+                continue
+            for day, profession in department_days:
+                value = matches[0].get(f"Часов{day.day}")
+                if not acceptable_number(value):
+                    add_issue("INVALID_ERP_ATTENDANCE", person, day)
+                    continue
+                expected_hours[person][day, _employee_output_name(profession)] += value
+
+    rows = []
+    for person, person_events in events_by_person.items():
+        fio = names[person]
+        professions = set()
+        tabular_hours = 0
+        for day, assignments in slots[person].items():
+            column_name = day.strftime("d_%Y_%m_%d")
+            positive_cells = []
+            target_professions = {
+                profession for org, unit, profession in assignments
+                if (org, unit) == (organization_key, department_id)
+            }
+            for profession in target_professions:
+                if not profession:
+                    add_issue("MISSING_HISTORICAL_PROFESSION", person, day)
+                    continue
+                professions.add(profession)
+                role_key = _employee_output_name(profession)
+                role_hours = []
+                for alias in aliases[person]:
+                    for row in table_by_label[f"{alias} {role_key}"]:
+                        value = row.get(column_name)
+                        if not acceptable_number(value):
+                            add_issue("INVALID_ATTENDANCE_CELL", person, day)
+                        elif value:
+                            if any(candidate != person and slots.get(candidate, {}).get(day)
+                                   for candidate in identity_by_name[alias]):
+                                add_issue("AMBIGUOUS_ATTENDANCE_NAME", person, day)
+                            if any((org, unit) != (organization_key, department_id)
+                                   and _employee_output_name(other_role) == role_key
+                                   for org, unit, other_role in assignments):
+                                add_issue("ATTENDANCE_SHARED_BY_DEPARTMENTS", person, day)
+                            role_hours.append(value)
+                positive_cells.extend(role_hours)
+                expected = expected_hours[person].get((day, role_key))
+                if expected is not None and abs(sum(role_hours) - expected) > 1e-4:
+                    add_issue("ATTENDANCE_DIFFERS_FROM_ERP", person, day)
+            if len(positive_cells) > 1:
+                add_issue("OVERLAPPING_ATTENDANCE", person, day)
+            elif positive_cells:
+                tabular_hours += positive_cells[0]
+
+        if any(acceptable_number(value) and value > 0
+               for alias in aliases[person] for row in table_by_label[alias]
+               for column, value in row.items() if column.startswith("d_")):
+            add_issue("ATTENDANCE_WITHOUT_PROFESSION", person)
+        if tabular_hours <= 0:
+            add_issue("MISSING_ATTENDANCE", person)
+
+        norm_minutes = norm_minutes_without_coeff = astronomical_minutes = started_norm_minutes = 0
+        completed_orders = {}
+        for event in person_events:
+            if event["status"] == "Начат" and acceptable_number(event["started_norm"]):
+                started_norm_minutes += event["started_norm"]
+            if event["status"] != "Завершен":
+                continue
+            order_id = event["order_id"]
+            if order_id in completed_orders:
+                add_issue("DUPLICATE_COMPLETED_ORDER", person)
+                continue
+            norm, complexity, astronomical = event["norm_minutes"], event["complexity"], event["astronomical_minutes"]
+            if event["card_id"] is None or not all(acceptable_number(value) for value in (norm, complexity, astronomical)):
+                add_issue("INVALID_ORDER_NORM", person)
+                continue
+            norm_minutes += norm * complexity
+            norm_minutes_without_coeff += norm
+            astronomical_minutes += astronomical
+            completed_orders[order_id] = f"Нар.{order_id}: {round(norm)} мин. (К_слож {complexity})"
+
+        norm_hours = round(norm_minutes / 60, 2)
+        clean_percent = None if person_issues[person] else round(norm_hours / tabular_hours * 100)
+        rows.append({
+            "employee_id": person, "fio": fio, "professions": sorted(professions),
+            "norm_hours": norm_hours, "norm_hours_without_coeff": round(norm_minutes_without_coeff / 60, 2),
+            "astronomical_norm_hours": round(astronomical_minutes / 60, 2),
+            "tabular_hours": round(tabular_hours, 4), "clean_percent": clean_percent,
+            "work_orders": ";".join(completed_orders.values()), "completed_order_ids": list(completed_orders),
+            "started_norm_hours": round(started_norm_minutes / 60, 2), "issue_codes": sorted(person_issues[person]),
+        })
+
+    if not rows:
+        add_issue("NO_REPORT_ROWS")
+    if rows and not any(row["completed_order_ids"] for row in rows):
+        add_issue("NO_COMPLETED_ORDERS")
+    if unresolved_names:
+        add_issue("UNRESOLVED_ORGANIZATION_JOURNAL_NAMES")
+    status = "BLOCKED" if issues else "READY"
+    return {
+        "period": period, "organization": organization, "department": departments[0]["department"],
+        "department_id": department_id, "status": status, "rows": sorted(rows, key=lambda row: row["fio"]),
+        "issues": list(issues.values()), "unresolved_organization_names": len(unresolved_names),
+        "attendance_1c_verified": attendance_1c is not None and status == "READY",
+        "average_clean_percent": round(mean(row["clean_percent"] for row in rows), 2) if status == "READY" else None,
+    }
+
+
 @CQT.onerror
 def virabotka_sotrudnikov(self, data_nach, data_kon, etap, *args):
+    self._employee_output_ktu_ready = False
     nach_tmp , kon_tmp = F.start_end_dates_c(data_nach, vid='m',format_out="%Y-%m-%d")
-    if nach_tmp != F.datetostr(F.strtodate(data_nach),"%Y-%m-%d") or kon_tmp != F.datetostr(F.strtodate(kon_tmp),"%Y-%m-%d"):
+    if nach_tmp != F.datetostr(F.strtodate(data_nach),"%Y-%m-%d") or kon_tmp != F.datetostr(F.strtodate(data_kon),"%Y-%m-%d"):
         CQT.msgbox(f'В  этом отчете, диапазон дат может быть только первым и последним числом месяца')
+        return
+    if not etap:
+        CQT.msgbox('Выберите подразделение')
         return
     if F.strtodate(data_nach) >= F.strtodate('2024-07-01 00:00:00'):
         CALC_BASE_ONLY_PREM = True
@@ -6100,60 +6446,79 @@ def virabotka_sotrudnikov(self, data_nach, data_kon, etap, *args):
         CALC_BASE_ONLY_PREM = False
         if 'shift' in CQT.get_key_modifiers(self):
             CALC_BASE_ONLY_PREM = True
-    spis_vir_sotr, err, DICT_MASTERS = CMS.calc_productivity_c(data_nach, F.bdcfg('BD_users'), F.bdcfg('Naryad'),
-                                                               F.bdcfg('BDact'), self.db_kplan,
-                                                               self.DICT_EMPLOEE_FULL_WITH_DEL, self.DICT_PRICE_BRAK,
-                                                               CALC_BASE_ONLY_PREM=CALC_BASE_ONLY_PREM,podrazdelenie =etap,organization=self.USER_CONFIG.Organization['Значение'])
+    db_users, db_naryad = F.bdcfg('BD_users'), F.bdcfg('Naryad')
+    organization = self.USER_CONFIG.Organization['Значение']
     date_month = F.datetostr(F.strtodate(data_nach), "%Y-%m")
-    if spis_vir_sotr == '':
-        print(err)
-        return ''
+    try:
+        report = build_employee_output_report(
+            date_month, db_users=db_users, db_naryad=db_naryad, organization=organization, department=etap
+        )
+    except (ValueError, RuntimeError) as exc:
+        CQT.msgbox(str(exc))
+        return
+    try:
+        legacy, err, masters = CMS.calc_productivity_c(
+            data_nach, db_users, db_naryad, F.bdcfg('BDact'), self.db_kplan,
+            self.DICT_EMPLOEE_FULL_WITH_DEL, self.DICT_PRICE_BRAK,
+            CALC_BASE_ONLY_PREM=CALC_BASE_ONLY_PREM, podrazdelenie=etap, organization=organization
+        )
+        if not isinstance(legacy, list):
+            print(err)
+            legacy, masters = [], {}
+    except Exception as exc:
+        print(f'Не рассчитаны браки и КТУ для отчёта выработки: {exc}')
+        legacy, masters = [], {}
+
     rez = [
         ['Месяц', 'ФИО', 'Профес.', 'Выработка включая вычет,%', 'Выработка чистая,%', "Вычет,%", "КТУ%",
          "Закр. труд-т, час. с коэфф.(сложность+выходные)", "Закр. труд-т, час. без коэфф.",'Норма времени(Астр-кая),час.', "Ставка(табель), час.", "Список нарядов", 'Режим работы',
          'Подытог норм(труды в ЕРП), час.','Номер Док ЕРП','Час. ЕРП']
     ]
-    spis_vir_sotr = F.sort_by_column_c(spis_vir_sotr, 'Итог') 
-    # dict_vir_sotr = F.list_of_lists_to_list_of_dicts(spis_vir_sotr)
-    set_nar_for_block = set()
-    for item in spis_vir_sotr:
-        fio_rc = self.calc_stage(item['ФИО'])
-        nom_doc_erp = ''
-        hour_from_erp = 0
-        if fio_rc == None:
+    legacy_by_fio = {item["ФИО"]: item for item in legacy}
+    safe_fio = set()
+    calculated_fio = set()
+    rows = []
+    for row in report["rows"]:
+        fio = row["fio"]
+        if fio in masters:
             continue
+        calculated_fio.add(fio)
+        item = legacy_by_fio.get(fio, {})
+        clean_percent = row["clean_percent"]
+        ktu, adjusted = "", ""
+        if (
+            clean_percent is not None and item and self.calc_stage(fio) is not None
+            and abs(item["сумма_часов_по_табелю"] - row["tabular_hours"]) < 1e-4
+            and item["Сумма_теор_часов_с_коэфф"] == row["norm_hours"]
+            and set(item["Сет_нарядов"]) == set(row["completed_order_ids"])
+        ):
+            adjusted = item["Итог"]
+            ktu = round(adjusted if CALC_BASE_ONLY_PREM else adjusted - 100, 2)
+            safe_fio.add(fio)
+        if not CALC_BASE_ONLY_PREM and clean_percent is not None:
+            clean_percent = round((row["norm_hours"] / row["tabular_hours"] * 100 - 50) * 2) + 100
+        rows.append([date_month, fio, " / ".join(row["professions"]), adjusted, clean_percent,
+                     item.get("Брак", ""), ktu, row["norm_hours"], row["norm_hours_without_coeff"],
+                     row["astronomical_norm_hours"], row["tabular_hours"], row["work_orders"],
+                     item.get("Режим", ""), row["started_norm_hours"], "", 0])
 
-        vir = 0
-
-        if CALC_BASE_ONLY_PREM:
-            if item['сумма_часов_по_табелю'] > 0:
-                vir = round((item['Сумма_теор_часов_с_коэфф'] / item['сумма_часов_по_табелю'] * 100))
-            kpi = round(item['Итог'], 2)
-        else:
-            if item['сумма_часов_по_табелю'] > 0:
-                vir = round((item['Сумма_теор_часов_с_коэфф'] / item['сумма_часов_по_табелю'] * 100 - 50) * 2) + 100
-            kpi = round(item['Итог'] - 100, 2)
-        rez.append([date_month,
-                    item['ФИО'],
-                    item['Должность'],
-                    item['Итог'],
-                    vir,
-                    item['Брак'],
-                    kpi,
-                    item['Сумма_теор_часов_с_коэфф'],
-                    item['Сумма_теор_часов_без_коэфф'],
-                    item['Норма времени(Астр)'],
-                    item['сумма_часов_по_табелю'],
-                    item['Наряды'],
-                    item['Режим'],
-                    item['Подытог_по_нормам'],
-                    nom_doc_erp,
-                    hour_from_erp]
-                   )
-
-        set_nar_for_block = set_nar_for_block.union(item['Сет_нарядов'])
-
-
+    payroll_names = {item["ФИО"] for item in legacy if self.calc_stage(item["ФИО"]) is not None} - masters.keys()
+    shop_checks_ok = all(issue["code"] == "UNRESOLVED_ORGANIZATION_JOURNAL_NAMES" for issue in report["issues"])
+    payroll_ready = bool(safe_fio) and shop_checks_ok and safe_fio == calculated_fio == payroll_names
+    for master in masters:
+        item = legacy_by_fio.get(master)
+        if item is not None and self.calc_stage(master) is not None:
+            adjusted = item["Итог"] if payroll_ready else ""
+            ktu = round(adjusted if CALC_BASE_ONLY_PREM else adjusted - 100, 2) if payroll_ready else ""
+            rows.append([date_month, master, "Мастер", adjusted, 0, item["Брак"], ktu, 0, 0, 0, 0,
+                         "", item["Режим"], 0, "", 0])
+    rows.sort(key=lambda row: (isinstance(row[3], (int, float)), row[3]), reverse=True)
+    rez.extend(rows)
+    self._employee_output_ktu_ready = payroll_ready
+    self._employee_output_ktu_scope = (date_month, organization, etap.strip())
+    if report["issues"]:
+        CQT.msgbox(f'Обнаружено расхождений в отчёте выработки: {len(report["issues"])}. '
+                   'Для спорных данных итоговый процент оставлен пустым.')
     rez.append(['' for _ in rez[0]])
     return rez
 
