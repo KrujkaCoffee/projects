@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse
 from project_cust_38 import Cust_b24 as B24
 import project_cust_38.Cust_Functions as F
 from dependencies import import_for1c_depend
+from production_reports_router import router as production_reports_router
 import api_srv_config
 
 from typing import TYPE_CHECKING
@@ -41,6 +42,7 @@ except:
     pass
 
 app = FastAPI()
+app.include_router(production_reports_router)
 
 app.add_middleware(
     CORSMiddleware,  # type: ignore
