@@ -369,7 +369,7 @@ class ErpEntityService:
             column, separator, lookup = key.partition('__')
             lookup = lookup if separator else 'exact'
             allowed = ('exact', 'ne', 'contains', 'gt', 'gte', 'lt', 'lte', 'in', 'isnull') if column == 'value' else ('exact', 'ne', 'in', 'isnull')
-            if column not in ('value',) or lookup not in allowed:
+            if column not in ('value', 'ref_key') or lookup not in allowed:
                 raise ErpEntityError(f'Неподдерживаемое условие: {key}')
             expression = f'Источник.{field.field_key}' if column == 'value' else 'Источник.Ссылка'
             if lookup == 'isnull':

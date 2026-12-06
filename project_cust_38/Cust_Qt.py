@@ -12821,7 +12821,8 @@ def get_answer_dialog_table(parent, msg:str, dict_or_list, btn0_name:str="Вво
              return_entire: bool = False,
              info_point_size: int = 15,
              save_column_sort_hh: bool = False,
-             decorate_dialog: typing.Callable[["Dialog_tbl"], None] = None
+             decorate_dialog: typing.Callable[["Dialog_tbl"], None] = None,
+             confirm_enter_in_field_only: bool = False,
 
     ):
     """
@@ -12869,7 +12870,7 @@ def get_answer_dialog_table(parent, msg:str, dict_or_list, btn0_name:str="Вво
     dialog.ui.horizontalLayout.setStretch(1, 1)
     dialog.ui.lbl_text.setWordWrap(True)
 
-    def on_click_enter(self, *args, **kwargs):
+    def on_click_enter(*args):
         text = line_edit.text()
         data = list_from_wtabl_c(dialog.ui.tbl, rez_dict=True)  # 23.06.25
         if not on_confirm or on_confirm(text, data): #24.05.25
@@ -12884,10 +12885,14 @@ def get_answer_dialog_table(parent, msg:str, dict_or_list, btn0_name:str="Вво
                     dialog.accept()
             else:
                 dialog.accept()
-    dialog.keyReleaseEvent = keyReleaseEvent
     button_enter = QtWidgets.QPushButton(btn0_name)
     button_enter.setFont(font)
     button_enter.clicked.connect(on_click_enter)
+    if confirm_enter_in_field_only:
+        button_enter.setAutoDefault(False)
+        line_edit.returnPressed.connect(on_click_enter)
+    else:
+        dialog.keyReleaseEvent = keyReleaseEvent
     dialog.ui.horizontalLayout.addWidget(button_enter)
     returnValue = dialog.exec()
     if returnValue == 1:

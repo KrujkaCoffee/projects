@@ -180,8 +180,11 @@ def list_per_month_new_c(db,nach,konec,db_kplan,db_users,podrazdelenie,organizat
         for user in users:
             fio = ' '.join(user.split()[:3])
             company = USRCNF.Config.place.Имя
-            if fio not in dict_employee or dict_employee[fio]['Компания'] != company or dict_employee[fio]['Подразделение'] != podrazdelenie: #28.01.2026
+            result =CSQ.custom_request_c(USRCNF.Config.project.db_users, f'select * from employee where Компания = {company!r} and ФИО = {fio!r} and Подразделение = {podrazdelenie!r}', rez_dict=True, one=True)
+            if not result:
                 continue
+            # if fio not in dict_employee or dict_employee[fio]['Компания'] != company or dict_employee[fio]['Подразделение'] != podrazdelenie: #28.01.2026
+            #     continue
             dolgn =  ' '.join(user.split()[3:])
             if dolgn in filtr_dolgn:
                 filtr_fio.append(fio)
