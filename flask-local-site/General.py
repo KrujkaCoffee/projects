@@ -14,7 +14,7 @@ import socket
 from flask import Flask, render_template, url_for, request, redirect
 import project_cust_38.Cust_SQLite as CSQ
 import graf_pad_mosh as GRAF
-from jinja2 import Environment, BaseLoader
+from jinja2 import Environment, BaseLoader, nodes
 from threading import Thread
 from flask import Response, json, jsonify, send_file
 import datetime
@@ -25,10 +25,9 @@ import settings
 from remark_journal import Remark
 
 
-def generate_html(my_list):
-    rtemplate = Environment(loader=BaseLoader()).from_string(my_list)
-
-    return rtemplate
+def generate_html(html):
+    source = nodes.Template([nodes.Output([nodes.TemplateData(html)])])
+    return Environment(loader=BaseLoader()).from_string(source)
 
 # https://fontawesome.ru/all-icons/
 
@@ -669,8 +668,9 @@ def projects():
 ''',rez_dict=True), 'poki')
     grafics_pad_mosh = []
     comp_projects = {}
+    today = datetime.date.fromisoformat(F.now("%Y-%m-%d"))
     for poki, company in dict_companies.items():
-        graf_pad_mosh = GRAF.graf_html(poki)
+        graf_pad_mosh = GRAF.graf_html(poki, today=today)
         graf = generate_html(graf_pad_mosh)
         grafics_pad_mosh.append( {'name': company['Имя'],
                                   'poki': poki,
