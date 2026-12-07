@@ -26,6 +26,10 @@ CFG_u = CFG.Config.user_config
 CFG_pl = CFG.Config.place
 CFG_prj = CFG.Config.project
 
+
+class MasterAttributeConflict(ValueError): pass
+
+
 class Mes_type:
     pass
 
@@ -1727,8 +1731,11 @@ class Info():
                 shablon_o = DTSUB.shablons_res.get(id)
             else:
                 shablon_o = DTSUB.shablons_eve.get(id)
-
-            shablon_o.add_new_custom_attr(new_attr)
+            try:
+                shablon_o.add_new_custom_attr(new_attr)
+            except MasterAttributeConflict as exc:
+                CQT.msgbox(str(exc))
+                return None
             return True
 
     def _fill_data(self):
@@ -1844,7 +1851,15 @@ class CustAttrs():
     def _gen_new_cust_attr_name(self):
         return f'custattr_{F.get_time_shtamp_c()}'
 
+    def ensure_master_available(self):
+        for name, attr in self.get_dict_attrs().items():
+            if getattr(attr.info, 'master_attr', False):
+                raise MasterAttributeConflict(f'В шаблоне уже выбран мастер атрибут {attr.info.alias or name}')
+
     def add_new_attr(self, data):
+        if getattr(data.info, 'master_attr', False):
+            self.ensure_master_available()
+
         name = self._gen_new_cust_attr_name()
         data.info.base_attr = False
         self.__setattr__(name, data)
@@ -1921,6 +1936,9 @@ class _BaseEntity:
         changes = edit_draft.changes()
         if not changes:
             return ()
+
+        if any(change.name == 'master_attr' for change in changes):
+            self.cust_attrs.value.ensure_master_available()
 
         children = list(dimensions.get_by_shablon(self.id.value))
         template_info_before = copy.deepcopy(template_attr.info)
