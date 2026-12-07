@@ -1310,8 +1310,8 @@ class Info():
                 row.set_value(clmn_name, item.text(), set_cust_content=True)
                 return True
 
-            def fnc_switch(tbl: CQT.QtWidgets.QTableWidget, val: bool, i, j, *args):
-                pass
+            def fnc_switch(meta: _AttributeInfoMeta, widget: CQT.QtWidgets.QTableWidget, val: bool, i, j, *args):
+                meta.set_value(val)
 
             def selected_row(data):
                 if isinstance(data, list):
@@ -1648,7 +1648,9 @@ class Info():
                     else:
                         row.set_editable('Значение', True)
                 elif attr_o_type is bool:
-                    CQT.add_check_box_switcher(t.tbl, row.i, t.nf['Значение'], attr_o.val, fnc_switch)
+                    CQT.add_check_box_switcher(
+                        t.tbl, row.i, t.nf['Значение'], attr_o.val,
+                        partial(fnc_switch, attr_o))
                 else:
                     raise Exception(f'Неизвестный тип {attr_o_type}')
 
@@ -1702,14 +1704,16 @@ class Info():
                 if binding_state['value'] is not None:
                     binding_manager.apply_binding(edit_draft.info, binding_state['value'])
                 return edit_draft
-            new_attr: _Attribute = _Attribute.attr(None, type_val=rez['type'], alias=rez['alias'],
-                                                   attr_view=rez['attr_view'],
-                                                   description=rez['description'], protected=rez['protected'],
-                                                   user_hidden=rez['user_hidden'], for_list=rez['for_list'],
-                                                   for_details=rez['for_details'],
-                                                   for_new=rez['for_new'], order=rez['order'],
-                                                   for_report=rez['for_report'],
-                                                   report_user_hidden=rez['report_user_hidden'])
+            new_attr: _Attribute = _Attribute.attr(
+            None, type_val=rez['type'], alias=rez['alias'],
+                attr_view=rez['attr_view'],
+                description=rez['description'], protected=rez['protected'],
+                user_hidden=rez['user_hidden'], for_list=rez['for_list'],
+                for_details=rez['for_details'],
+                for_new=rez['for_new'], order=rez['order'],
+                for_report=rez['for_report'],
+                report_user_hidden=rez['report_user_hidden'])
+            new_attr.info.master_attr = rez['master_attr']
             new_attr.info.catalog_link_spec = copy.deepcopy(rez['catalog_link_spec'])
 
             if binding_state['value'] is not None:
