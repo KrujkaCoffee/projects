@@ -241,22 +241,28 @@ def load_projects(poki=None):
             else:
                 min_date = ''
             return min_date
+        if row['Кд'] is None or row['Кд'] == 'None':
+            row['Кд'] = ''
         if poki == 0:
             list_etaps_dates = [row['Резка'],
                                 row['Мех_обработка'],
                                 row['Сборка+сварка'],
-                                row['Упаковка'],]
+                                row['Упаковка'],
+                                row['ТОП']]
             poz_name = row['Позиция']
             count = str(row['Количество'])
-            if row['Кд'] != '' or row['Статус']=='Резерв':
+            if row['Кд'] != '' or row['Статус'] == 'Резерв':
                 min_date = ''
             else:
                 min_date = first_date(list_etaps_dates)
                 if min_date != '':
-                    days_delta = (F.strtodate(min_date,"%d.%m.%Y") - F.now('')).days
+                    fmt = "%d.%m.%Y"
+                    min_date_dt = F.strtodate(min_date, fmt) #- F.relativedelta(day=5)
+                    min_date = min_date_dt.strftime(fmt)
+                    days_delta = (min_date_dt - F.now('')).days
                     if days_delta <0:
                         min_date = f"'{min_date}"
-                    if 5> days_delta >0:
+                    if 5 > days_delta > 0:
                         min_date = f"`{min_date}"
             py = clear_py(row['Номер заявки'])
             prpy = row['Номер проекта'] + "$" + row['Номер заявки']
@@ -469,6 +475,7 @@ def load_projects(poki=None):
                 plan.МК AS "Маршрутки", 
                 пл_заг.ПДата_нач_заг || "/" || пл_заг.ПДата_зав_заг AS "Резка", 
                 пл_мех.Пдата_нач_мехобр  || "/" || пл_мех.Пдата_зав_мехобр AS "Мех_обработка", 
+                пл_топ.Пдата_нач_ТД  || "/" || пл_топ.Пдата_зав_ТД AS "ТОП", 
                 пл_сб.Пдата_нач_сб  || "/" || пл_сб.Пдата_зав_сб  AS "Сборка+сварка", 
                 "/" AS "Зачистка", 
                 пл_покр.Пдата_нач_покр    || "/" || пл_покр.Пдата_зав_покр  AS "Покрытие", 
@@ -491,6 +498,7 @@ def load_projects(poki=None):
                 LEFT JOIN пл_заг ON пл_заг.НомПл = plan.Пномер 
                 LEFT JOIN пл_покр ON пл_покр.НомПл = plan.Пномер 
                 LEFT JOIN знпр ON пл_оуп.Пномер_ЗП = знпр.s_num
+                LEFT JOIN пл_топ ON пл_топ.НомПл = plan.Пномер
 """
         for key, item in DICT_GROUP_PODR_VID_RAB_FOR_PLAN.items():
             if not poki == item['poki']:
@@ -802,11 +810,11 @@ def download_report():
 if __name__ == "__main__":
     app.config['TEMPLATES_AUTO_RELOAD'] = True
 
-    if app.config['TEMPLATES_AUTO_RELOAD']:
-        p = Thread(target=start_daemon_thread, args=(settings.TIME_CHECK_HTML,), daemon=True)
-        p.start()
+    # if app.config['TEMPLATES_AUTO_RELOAD']:
+    #     p = Thread(target=start_daemon_thread, args=(settings.TIME_CHECK_HTML,), daemon=True)
+    #     p.start()
     if socket.gethostname() == "POW18-08": # для локальных werkzeug
-        app.run(debug=True, host='192.168.14.68', port=20000)  # a.a.fedorov
+        app.run(debug=True, host='192.168.17.140', port=20000)  # a.a.fedorov
     elif socket.gethostname() == "POW18-15": # для локальных werkzeug
         app.run(debug=False, host='192.168.14.71', port=20001)#a.belyakov
     else: # для прода waitres
