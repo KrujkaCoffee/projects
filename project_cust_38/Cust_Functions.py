@@ -37,7 +37,7 @@ import keyword
 import unicodedata
 from operator import itemgetter
 from types import SimpleNamespace
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 try:
     print(f'import config try...')
     import config
@@ -517,7 +517,6 @@ class Registry(Generic[T]):
             if isinstance(value, cls._value_type):
                 yield value
 
-
 class _Meta(type):
     """Метакласс — ловит обращения к атрибутам класса."""
     def __getattribute__(cls, name: str):
@@ -540,7 +539,6 @@ class _Meta(type):
         raise AttributeError(
             f"type object '{cls.__name__}' has no attribute '{name}'"
         )
-
 
 @dataclass(frozen=True)
 class AttrInfo:
@@ -571,8 +569,9 @@ class _SimpTemplateAliases(dict[str, AttrInfo]):
         if isinstance(spec, str):
             return AttrInfo(alias=spec, name=key)
         if isinstance(spec, AttrInfo):
-            spec.name = key
-            return spec
+            if spec.name == key:
+                return spec  # не копируем
+            return replace(spec, name=key)  # frozen → новая копия
         raise TypeError(
             f"_SimpTemplateAliases[{key!r}]: AttrInfo or str expected, got {type(spec).__name__}"
         )
@@ -724,11 +723,6 @@ class _SimpMeta(_SubscribeChangeMngr,SimpleNamespace, metaclass=_Meta):#моде
             f"attrs={len(vars(self))})"
         )
 
-    def __hash__(self) -> int:
-        if self.uid is None:
-            raise TypeError(f"{type(self).__name__} не задан uuid")
-        return hash(self.uid)
-
     @classmethod
     def ALIASES(cls)->dict[str,str]:
         return cls.DICT_ALIASES.to_alias_map()
@@ -745,6 +739,11 @@ class _SimpMeta(_SubscribeChangeMngr,SimpleNamespace, metaclass=_Meta):#моде
     @property
     def uid(self):
         return getattr(self, self.uid_name, None)
+
+
+
+
+
 
     @classmethod
     def uid_attr_name(cls) -> str:
@@ -764,7 +763,7 @@ class _SimpMeta(_SubscribeChangeMngr,SimpleNamespace, metaclass=_Meta):#моде
                 alias=uid, name=uid, is_uid=True, visible=False
             )
         return uid
-    def _________________INNER_____________():pass
+    def _________________INNER_____________(self):pass
 
     @classmethod
     def _from_dict(cls, it: dict | None):
@@ -2707,6 +2706,21 @@ def grouping_list_dicts(data: list[dict]|list[_SimpMeta], keys:str|list[str], re
     :return: словарь {ключ_группировки: [словари]}
     :raises GroupingKeyError: если ключ группировки отсутствует в словаре
     """
+
+    def _make_hashable(obj):
+        """Рекурсивно приводит объект к хэшируемому виду для использования в set/frozenset."""
+        if isinstance(obj, dict):
+            return frozenset((k, _make_hashable(v)) for k, v in obj.items())
+        if isinstance(obj, (list, tuple)):
+            return tuple(_make_hashable(x) for x in obj)
+        if isinstance(obj, (set, frozenset)):
+            return frozenset(_make_hashable(x) for x in obj)
+        try:
+            hash(obj)
+            return obj
+        except TypeError:
+            return repr(obj)  # fallback для экзотических типов
+
     is_single = isinstance(keys, str)
     key_list = [keys] if is_single else list(keys)
     
@@ -2735,7 +2749,7 @@ def grouping_list_dicts(data: list[dict]|list[_SimpMeta], keys:str|list[str], re
             deduped = []
             for it in items:
                 it_tmp = it.to_dict() if not fl_dict else it
-                fingerprint = frozenset((k, v) for k, v in it_tmp.items() if not str(k).startswith('_'))  # все значения хэшируемые
+                fingerprint = _make_hashable(it_tmp)  # все значения хэшируемые
                 if fingerprint not in seen:
                     seen.add(fingerprint)
                     deduped.append(it)

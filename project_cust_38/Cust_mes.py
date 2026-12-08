@@ -3831,6 +3831,9 @@ class Pozition(_Pozition_base):
             return F.from_binary_pickle(self.fact_jurnal_blolb_data)
 
     def recalc_get_day_plan_as_fact(self, name_time_etap: str) -> dict | None:  # 19/04/2026 проверено
+        
+        cust_wends_o = Plans_custom_weekends([self.Пномер])
+        current_dict_weekends = cust_wends_o.dict_plans[self.Пномер].current_dict_weekends
         pl_name = 'план_' + name_time_etap
         f_name = 'факт_' + name_time_etap
         dict_days = self.get_day_plan_etap_jurnal()
@@ -3911,13 +3914,13 @@ class Pozition(_Pozition_base):
 
         for day, cld_day in DICT_CLD.items():
             cld_day: Month_cld_day
-
+            
             day_gui = F.datetostr(day, "%d\n%m\n%y")
             plan = 0
             if pull_time == 0:
                 break
             if len(dict_days_tmp[f_name]) == 0:
-                if (cld_day.is_holyday == 0 and
+                if (cld_day.is_holyday == 0 and day not in current_dict_weekends and
                         day >= F.strtodate(self.row_dates_etap_plan[name_field_start]) and day > F.now('')):
                     plan = average
             else:
@@ -13114,7 +13117,7 @@ class Poz_gant():
             for dt_day, cld_day in dict_template_cld.items():
                 if dt_day < start_date:
                     continue
-                if cld_day.is_holyday or dt_day in dict_cust_wends:
+                if  cld_day.is_holyday or dt_day in dict_cust_wends:
                     pass
                 else:
                     cnter += 1
@@ -13145,7 +13148,12 @@ class Poz_gant():
                     ) -> dict:
 
         def count_holidays(dt_start, dt_end):
-            return sum([month_o.is_holyday for dt, month_o in dict_template_cld.items() if dt_end >= dt >= dt_start])
+            cnt = 0
+            for dt, month_o in dict_template_cld.items():
+                if dt_end >= dt >= dt_start:
+                    if month_o.is_holyday or dt in dict_cust_wends:
+                        cnt += 1
+            return cnt
 
         start_day = recalc_days
         end_day = recalc_days_end
@@ -13206,7 +13214,7 @@ class Poz_gant():
             while cnter <= delta_days:
                 if cnter_dt not in dict_template_cld:
                     break
-                if not dict_template_cld[cnter_dt].is_holyday:
+                if not dict_template_cld[cnter_dt].is_holyday and cnter_dt not in dict_cust_wends:
                     cnter += 1
                 cnter_dt = F.date_add_days(cnter_dt, -1, '', '')
 
@@ -13250,9 +13258,18 @@ class Poz_gant():
                recalc_days_end: datetime.datetime | None = None,
                dict_cust_limits: dict | None = None
                ) -> bool:
+        
+
+        
         self._clear()
         dict_cust_wends: dict[datetime.datetime, bool] = plan_custom_weekends.current_dict_weekends
-
+        
+        def is_holyday_or_cust_wend(dt_day)->bool:
+            cld_day = dict_template_cld[dt_day]
+            if cld_day.is_holyday or dt_day in dict_cust_wends:
+                return True
+            return False
+        
         def calc_united_dates(dict_dates, dict_replace_dates, dict_norms,
                               dict_template_cld: dict[datetime.datetime, Month_cld_day],
                               dict_cust_wends: dict[datetime.datetime, bool]) -> dict[Table_db_info, dict]:
@@ -13355,7 +13372,7 @@ class Poz_gant():
                     while True:
                         for dt_day, cld_day in dict_template_cld.items():
                             if dt_day >= item["start"] and dt_day <= item["end"]:
-                                if not cld_day.is_holyday and dt_day not in dict_cust_wends:
+                                if not is_holyday_or_cust_wend(dt_day):
                                     list_w_days.append(dt_day)
 
                         if list_w_days or item["end"] not in dict_template_cld:
@@ -17434,10 +17451,10 @@ def fill_summ_tbl(self, tbls: QtWidgets.QTableWidget, tbl: QtWidgets.QTableWidge
 
 def fill_filtr_c(self, tblf: QtWidgets.QTableWidget, tbl: QtWidgets.QTableWidget, spis_znach='', hidden_scroll=True,
                  combo_dict: dict | None = None,
-                 check_box_dict: dict | None = None, show_header: bool = True):
+                 check_box_dict: dict | None = None, show_header: bool = True,save_data:bool=True):
     CQT.fill_filtr_c(self, tblf, tbl, spis_znach=spis_znach,
                      hidden_scroll=hidden_scroll, combo_dict=combo_dict, check_box_dict=check_box_dict,
-                     show_header=show_header)
+                     show_header=show_header,save_data=save_data)
 
 
 def set_val_filtr_c(tblf: QtWidgets.QTableWidget, val, name_column):

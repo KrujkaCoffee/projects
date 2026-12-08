@@ -47,7 +47,7 @@ class SimpClsCheckNomen(CQT.TableConnectMngr, F._SimpMeta):
         return data
 
     def text_emo_del(self,data,t_row_o:CQT.TableRow,field_name:str,*args):
-        return CEmoji.СтатусыПроизводства.error.symbol if data else ""
+        return CQT.CEMOJ.СтатусыПроизводства.error.symbol if data else ""
 
     def template_adjust(self,data:list[dict]) ->list[dict]:
         self.connect_manager_o.register_ui_text(self.convert_date, SimpClsCheckNomen.НачалоДействия)
@@ -57,7 +57,7 @@ class SimpClsCheckNomen(CQT.TableConnectMngr, F._SimpMeta):
 
     @property
     def is_blocking_status(self)->bool:
-        return self.Статус == "Действует"
+        return self.Статус == "Действует" and not self.ПометкаУдаления
 
 
     def empty_zp(self)->bool:
@@ -68,7 +68,7 @@ class SimpClsCheckNomen(CQT.TableConnectMngr, F._SimpMeta):
 
     @property
     def is_use_in_zp(self)->bool:
-        return not self.empty_zp() or not self.empty_tkp()
+        return  (not self.empty_zp() or not self.empty_tkp()) and not self.ПометкаУдаления
 
 class SimpClsCheckNomen_s(CQT.TableConnectMngr, F.ObjectSpace[SimpClsCheckNomen]):
     def __init__(self):

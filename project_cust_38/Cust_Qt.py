@@ -3236,7 +3236,7 @@ class _ConnectTblMngr():# менеджер подключения таблицы
         if getattr(self, 'parent',None) is not None:
             return self.parent.uid_name
 
-    def register_ui_text(self,fnc:Callable[Any,str],name_field:str|None,type_var:type|None=None):
+    def register_ui_text(self,fnc:Callable[[Any],str],name_field:str|None,type_var:type|None=None):
         if type_var is None and name_field is None:
             raise Exception('Не указан тип или имя поля')
         if type_var is not None:
@@ -9922,7 +9922,7 @@ class PageManager:
             )
         return old_page != self.current_page
 
-def get_headers(table: QtWidgets.QTableWidget,aliases_header):
+def get_headers(table: QtWidgets.QTableWidget,aliases_header:bool=False):
 
     use_aliases = True if aliases_header else False
     result = []
@@ -13455,7 +13455,7 @@ def fill_filtr_c(self, tblf:QtWidgets.QTableWidget, tbl:QtWidgets.QTableWidget, 
 
         def fnc_combo_select(app_self, text:str,row:int,column:int):
             tblf.item(row,column).setText(text)
-            apply_filtr_c(app_self,tblf,tbl,False)
+            apply_filtr_c(app_self,tblf,tbl,save_data)
 
         if check_box_dict is not None:
 
@@ -13523,8 +13523,12 @@ def fill_filtr_c(self, tblf:QtWidgets.QTableWidget, tbl:QtWidgets.QTableWidget, 
                     else:
                         val = f'={_}'
                     list_data.append(val)
-                add_combobox(self,tblf,0,col_index, list_data=list_data, first_void=False,
+                combo =add_combobox(self,tblf,0,col_index, list_data=list_data, first_void=False,
                              conn_func= fnc_combo_select,list = list_text,return_data=True)
+                current_val = tblf.item(0,col_index).text().replace('=','')
+                combo.blockSignals(True)
+                combo.setCurrentText(current_val)
+                combo.blockSignals(False)
 
 
         key_shortcut_msg = (
@@ -13712,9 +13716,16 @@ class FilterStack:
         return self._change_stack_level(operator.sub)
 
 
+def _path_filter_cache(tblf:QtWidgets.QTableWidget,table_headers:QtWidgets.QTableWidget|None = None)->str:
+    if table_headers:
+        headers_hash = F.hash_data({'headers': get_headers(table_headers)})
+    else:
+        headers_hash = F.hash_data({'headers': get_headers(tblf)})
+    name_tbl_filtr = '_'.join(['saved_filter', tblf.objectName(), headers_hash])
+    return name_tbl_filtr
 
 def change_filter_state(key: QtGui.QKeyEvent, tblf: QtWidgets.QTableWidget, tbl: QtWidgets.QTableWidget = None):
-    name_tbl_filtr = "saved_filter_" + tblf.objectName()
+    name_tbl_filtr = _path_filter_cache(tblf,tbl)
     if tbl is None:
         tbl = tblf
     headers = [tbl.horizontalHeaderItem(i).text() for i in range(tbl.columnCount())]
@@ -13727,7 +13738,7 @@ def change_filter_state(key: QtGui.QKeyEvent, tblf: QtWidgets.QTableWidget, tbl:
 
 @onerror
 def get_spis_znach_for_filtr(self,tblf:QtWidgets.QTableWidget,tbl:QtWidgets.QTableWidget=None, stack_num: int = None):
-    name_tbl_filtr = "saved_filter_" + tblf.objectName()
+    name_tbl_filtr = _path_filter_cache(tblf,tbl)
     if tbl is None:
         tbl = tblf
     headers = [
@@ -13741,7 +13752,7 @@ def get_spis_znach_for_filtr(self,tblf:QtWidgets.QTableWidget,tbl:QtWidgets.QTab
 
 @onerror
 def put_value_in_filtr(new_elem, tblf:QtWidgets.QTableWidget,tbl:QtWidgets.QTableWidget=None):
-    name_tbl_filtr = "saved_filter_" + tblf.objectName()
+    name_tbl_filtr = _path_filter_cache(tblf,tbl)
     headers = [tbl.horizontalHeaderItem(i).text() for i in range(tbl.columnCount())]
     stack_instance = FilterStack(name_tbl_filtr, headers)
     stack_instance.add_stack_element(new_elem)

@@ -65,9 +65,7 @@ class UserCache():
         self._data:dict = None
 
     def load(self):
-        self._data = load_tmp_stukt(self._name,None)
-        if self._data is None:
-            self._data = dict()
+        self._data = load_tmp_stukt(self._name,dict())
         for k,v in self.__dict__.items():
             if k.startswith('_'):
                 continue

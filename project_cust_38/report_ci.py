@@ -11,7 +11,7 @@ import project_cust_38.Cust_Functions as F
 import project_cust_38.Zamechaniya as ZMCH
 from PyQt5 import QtCore
 from PyQt5.QtWidgets import QVBoxLayout, QApplication, QTableWidget
-
+import re
 try:
     from PyQt5 import QtWebEngineWidgets
 except:
@@ -32,7 +32,7 @@ import project_cust_38.Cust_config as USRCNF
 import project_cust_38.competence_matrix as MTXCMP
 import project_cust_38.Cust_emoji as CEMOJ
 from functools import partial
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import project_cust_38.api_erp_commands as APIERP
 try:
     import reports_of_personal as RPTP
@@ -107,10 +107,20 @@ class GroupsReport(str):
 
 
 DICT_VID_OTCH =  {
+    "compare_nomen_tnved_code": {
+        "Название": 'Присвоение кодов ТН ВЭД номенклатуре в 1С',
+        "Группа": GroupsReport.ANALYTICS,
+        "Примечание": "Для выгрузки СМК"
+    },
     "statistics_frequency_nomenclature": {
         "Название": 'Статистика повторяемости номенклатуры',
         "Группа": GroupsReport.OPERATIONS,
         "Примечание": "Статистика по частоте/повторяемости номенклатуры"
+    },
+    "backlog_workshop_summary_with_table": {
+        "Название": 'сводная по "заделу" цеха',
+        "Группа": GroupsReport.OPERATIONS,
+        "Примечание": "таблица должна быть динамичной и «остаток» должен обновляться ежедневно ТЗ. отчет для ПДО и ГД 08.12.2026"
     },
     "backlog_workshop": {
         "Название": '"задел" цеха',
@@ -506,6 +516,12 @@ def vibor_sort_c_report_c(self: mywindow, *args):
     self.ui.rbut_end_of_period.setEnabled(True)
     self.ui.cmb_addit_sort_c_report.setEnabled(False)
 
+    self.ui.cmb_podrazdelenie.setVisible(True)
+    self.ui.cmb_addit_sort_c_report.setVisible(True)
+    self.ui.fr_select_type.setVisible(False)
+
+    self.DTCLS.report_init_mngr.clear_data()
+
     if name_otch == 'weight_by_closed_mk':
         dat = F.date_add_days(F.datetostr(DT.today()), -1)
 
@@ -621,6 +637,26 @@ def vibor_sort_c_report_c(self: mywindow, *args):
         self.ui.cmb_podrazdelenie.setDisabled(True)
         podrazdel_none(self)
 
+    if name_otch == 'compare_nomen_tnved_code':
+        self.ui.cmb_podrazdelenie.setVisible(False)
+        self.ui.cmb_addit_sort_c_report.setVisible(False)
+        self.ui.fr_select_type.setVisible(True)
+
+
+        def fnc_btn():
+            rez = self.DTCLS.report_init_mngr.show_tbl()
+            if rez is None or rez == False:
+                return
+            self.DTCLS.report_init_mngr.set_data(rez['Наименование'],rez['_ref'])
+
+        self.DTCLS.report_init_mngr.selected_report_name = name_otch
+        self.DTCLS.report_init_mngr.load_type_nomen()
+        self.DTCLS.report_init_mngr.fnc_btn = fnc_btn
+
+
+        podrazdel_none(self)
+        date_none(self)
+
     if name_otch == 'statistics_frequency_nomenclature':
 
         last_year = F.date_add_period(vid='y',count = -1)
@@ -628,6 +664,10 @@ def vibor_sort_c_report_c(self: mywindow, *args):
         self.ui.le_start_of_period.setText(start)
         self.ui.le_end_of_period.setText(F.start_end_dates_c( vid='d')[0])
         podrazdel_none(self)
+
+    if name_otch == 'backlog_workshop_summary_with_table':
+        fill_podrazd_by_empl_full(self)
+        date_none(self)
 
     if name_otch == 'backlog_workshop':
         fill_podrazd_by_empl_full(self)
@@ -786,8 +826,17 @@ def vibor_sort_c_report_c(self: mywindow, *args):
                 self.ui.le_end_of_period.setText(konec)
                 self.ui.le_start_of_period.setText(nach)
 
-        refresh_labor_costs_departments(self)
+        #self.ui.fr_params_plan.setHidden(False)
+        list_podr = sorted(
+            list(set([_['Подразделение'] for _ in self.Data.ETAP_BY_FIO.values() if _['этап'] not in (None, '') and  _['Компания'] == self.place.Имя])))
+        self.ui.cmb_podrazdelenie.setDisabled(False)
+        self.ui.cmb_podrazdelenie.clear()
+        self.ui.cmb_podrazdelenie.addItem('')
 
+        for podr in list_podr:
+            self.ui.cmb_podrazdelenie.addItem(podr)
+
+        # podrazdel_kod(self)
     if name_otch == 'mk_weight_statistics':
         podrazdel_kod(self)
 
@@ -1122,10 +1171,6 @@ def report_c(self: mywindow,hook_prog_bar=None,  *args):
         if konec == '' or F.is_date(konec) == False:
             CQT.msgbox('Не корректная дата конца')
             return
-        if report_name == 'labor_costs':
-            nach, konec = F.start_end_dates_c(date=nach, vid='d')
-            self.ui.le_start_of_period.setText(nach)
-            self.ui.le_end_of_period.setText(konec)
         nach_dt = F.strtodate(nach)
         konec_dt = F.strtodate(konec)
 
@@ -1152,6 +1197,8 @@ def report_c(self: mywindow,hook_prog_bar=None,  *args):
     rez_spis = [[]]
     
     self.permission = False
+    self.filter_combo_dict_widget = None
+    self.filter_check_box_dict_widget = None
     self.global_arm_oper_user_fio = None
     clear_graf(self)
     CMS.save_tmp_stukt(report_name, 'last_used_report')
@@ -1210,9 +1257,14 @@ def report_c(self: mywindow,hook_prog_bar=None,  *args):
     if report_name == 'product_acceptance':
         rez_spis, fnc_oform = product_acceptance(self, nach, konec)
 
+    if report_name == 'compare_nomen_tnved_code':
+
+        rez_spis, fnc_oform = compare_nomen_tnved_code(self,self.DTCLS.report_init_mngr.selected_uuid)
     if report_name == 'statistics_frequency_nomenclature':
         rez_spis, fnc_oform = statistics_frequency_nomenclature(self, nach_dt, konec_dt)
 
+    if report_name == 'backlog_workshop_summary_with_table':
+        rez_spis, fnc_oform = backlog_workshop_summary_with_table(self,podrazd_data)
     if report_name == 'backlog_workshop':
         rez_spis, fnc_oform = backlog_workshop(self,podrazd_data)
 
@@ -1276,13 +1328,10 @@ def report_c(self: mywindow,hook_prog_bar=None,  *args):
         self.ui.fr_personal.setHidden(False)
 
     if report_name == 'labor_costs':
-        rez_spis = trudozatraty(self, nach, konec, podrazd, podrazd_key=podrazd_data)
-        if rez_spis is None:
-            CQT.clear_tbl(self.ui.tbl_report_c_filtr)
-            return
         self.ui.fr_params_plan.setHidden(False)
         self.current_podr_text = podrazd
         self.current_podr_data = podrazd_data
+        rez_spis = trudozatraty(self, nach, konec, podrazd)
         self.ui.btn_save_txt.setDisabled(False)
         self.ui.fr_save_txt.setHidden(False)
         self.ui.frame.setHidden(False)
@@ -1409,11 +1458,12 @@ def report_c(self: mywindow,hook_prog_bar=None,  *args):
             False
         )
 
-    CMS.fill_filtr_c(self, self.ui.tbl_report_c_filtr, tbl, hidden_scroll=True)
+    CMS.fill_filtr_c(self, self.ui.tbl_report_c_filtr, tbl, hidden_scroll=True,combo_dict=self.filter_combo_dict_widget,
+                     check_box_dict=self.filter_check_box_dict_widget,save_data = True)
     CMS.update_width_filtr(tbl, self.ui.tbl_report_c_filtr)
 
     if self.fnc_oform_after_filter:
-        self.fnc_oform_after_filter(tbl)
+        self.fnc_oform_after_filter(tbl,self.ui.tbl_report_c_filtr)
 
 
     # --- только оформление таблицы
@@ -4502,9 +4552,6 @@ def calendar_click(self, date_start:datetime.datetime=None, date_end:datetime.da
         if name_report == 'monthly_employee_output_report':
             nach = F.start_end_dates_c(date=self.ui.le_end_of_period.text(), vid='m')[0]
             self.ui.le_start_of_period.setText(nach)
-
-    if name_report == 'labor_costs':
-        refresh_labor_costs_departments(self)
 
     if name_report == 'project_report' :
         self.ui.le_start_of_period.setText(F.datetostr(date_start, "%Y-%m-%d 00:00:00"))
@@ -7903,66 +7950,68 @@ def diver_trdz_1c_mes(self, data_nach, data_kon, podrazd='-', *args):
 
     return rez_jur, fnc_oform
 
-def _labor_costs_staff(self, day: datetime.date):
-    next_day = (day + timedelta(days=1)).isoformat()
-    query = """
-        WITH contracts AS (
-            SELECT h.*, ROW_NUMBER() OVER (
-                PARTITION BY h."ФизическоеЛицо_Key", h."Сотрудник_Key"
-                ORDER BY h."Период" DESC, h.id DESC
-            ) AS contract_rank
-            FROM "КадроваяИстория" h
-            WHERE h."Организация_Key" = ? AND h."Период" < ?
-              AND h."Событие" <> 'Неподтвержденные данные'
-        ), staff AS (
-            SELECT c.*, ROW_NUMBER() OVER (
-                PARTITION BY c."ФизическоеЛицо_Key"
-                ORDER BY CASE WHEN c."Событие" = 'Увольнение' THEN 1 ELSE 0 END,
-                         c."Период" DESC, c.id DESC
-            ) AS staff_rank
-            FROM contracts c
-            WHERE c.contract_rank = 1
-        )
-        SELECT p."Наименование" AS "ФИО", s."ФизическоеЛицо_Key" AS "ID_ФизЛица",
-               d."Наименование" AS "Подразделение", d."Подразделение_Key",
-               COALESCE(j."Наименование", '') AS "Должность", s."Событие"
-        FROM staff s
-        INNER JOIN "ФизическиеЛица" p ON p."ФизическоеЛицо_Key" = s."ФизическоеЛицо_Key"
-         JOIN "Подразделения" d ON d."Подразделение_Key" = s."Подразделение_Key"
-            AND d."Организация_poki" = ?
-        LEFT JOIN "Должности" j ON j."Ref_Key" = s."Должность_Key"
-            AND j."Организация_Key" = s."Организация_Key"
-            AND j."Подразделение_Key" = s."Подразделение_Key"
-        WHERE s.staff_rank = 1
-        ORDER BY p."Наименование"
-    """
-    return CSQ.custom_request_c(self.bd_users, query, rez_dict=True,
-                                list_of_lists_c=[[self.place.Организация_Key, next_day, self.place.poki]])
-
-
-def refresh_labor_costs_departments(self, *args):
-    if CQT.CustLabel(self.ui.lbl_sort_c_report).get_user_data() != 'labor_costs':
-        return
-    date_start = self.ui.le_start_of_period.text()
-    date_end = self.ui.le_end_of_period.text()
-    rows = []
-    if F.is_date(date_start) and F.is_date(date_end):
-        day = F.strtodate(date_start).date()
-        if day == F.strtodate(date_end).date():
-            rows = _labor_costs_staff(self, day)
-    cmb = self.ui.cmb_podrazdelenie
-    selected_key = cmb.currentData(QtCore.Qt.UserRole)
-    with QtCore.QSignalBlocker(cmb):
-        cmb.clear()
-        cmb.addItem('')
-        for name, key in sorted({(row['Подразделение'], row['Подразделение_Key']) for row in rows or []}):
-            cmb.addItem(name, key)
-        cmb.setCurrentIndex(max(0, cmb.findData(selected_key)))
-        cmb.setDisabled(False)
-
-
 @CQT.onerror
 def trudozatraty(self, data_nach, data_kon, podrazd='-', *args, podrazd_key=None):
+
+    def _labor_costs_staff(self, day: datetime.date):
+        next_day = (day + timedelta(days=1)).isoformat()
+        query = """
+                WITH contracts AS (SELECT h.*, \
+                                          ROW_NUMBER() OVER (
+                    PARTITION BY h."ФизическоеЛицо_Key", h."Сотрудник_Key"
+                    ORDER BY h."Период" DESC, h.id DESC
+                ) AS contract_rank \
+                                   FROM "КадроваяИстория" h \
+                                   WHERE h."Организация_Key" = ? \
+                                     AND h."Период" < ? \
+                                     AND h."Событие" <> 'Неподтвержденные данные'), \
+                     staff AS (SELECT c.*, \
+                                      ROW_NUMBER() OVER (
+                    PARTITION BY c."ФизическоеЛицо_Key"
+                    ORDER BY CASE WHEN c."Событие" = 'Увольнение' THEN 1 ELSE 0 END,
+                             c."Период" DESC, c.id DESC
+                ) AS staff_rank \
+                               FROM contracts c \
+                               WHERE c.contract_rank = 1)
+                SELECT p."Наименование"               AS "ФИО", \
+                       s."ФизическоеЛицо_Key"         AS "ID_ФизЛица",
+                       d."Наименование"               AS "Подразделение", \
+                       d."Подразделение_Key",
+                       COALESCE(j."Наименование", '') AS "Должность", \
+                       s."Событие"
+                FROM staff s
+                         INNER JOIN "ФизическиеЛица" p ON p."ФизическоеЛицо_Key" = s."ФизическоеЛицо_Key"
+                         JOIN "Подразделения" d ON d."Подразделение_Key" = s."Подразделение_Key"
+                    AND d."Организация_poki" = ?
+                         LEFT JOIN "Должности" j ON j."Ref_Key" = s."Должность_Key"
+                    AND j."Организация_Key" = s."Организация_Key"
+                    AND j."Подразделение_Key" = s."Подразделение_Key"
+                WHERE s.staff_rank = 1
+                ORDER BY p."Наименование" \
+                """
+        return CSQ.custom_request_c(self.bd_users, query, rez_dict=True,
+                                    list_of_lists_c=[[self.place.Организация_Key, next_day, self.place.poki]])
+
+    def refresh_labor_costs_departments(self, *args):
+        if CQT.CustLabel(self.ui.lbl_sort_c_report).get_user_data() != 'labor_costs':
+            return
+        date_start = self.ui.le_start_of_period.text()
+        date_end = self.ui.le_end_of_period.text()
+        rows = []
+        if F.is_date(date_start) and F.is_date(date_end):
+            day = F.strtodate(date_start).date()
+            if day == F.strtodate(date_end).date():
+                rows = _labor_costs_staff(self, day)
+        cmb = self.ui.cmb_podrazdelenie
+        selected_key = cmb.currentData(QtCore.Qt.UserRole)
+        with QtCore.QSignalBlocker(cmb):
+            cmb.clear()
+            cmb.addItem('')
+            for name, key in sorted({(row['Подразделение'], row['Подразделение_Key']) for row in rows or []}):
+                cmb.addItem(name, key)
+            cmb.setCurrentIndex(max(0, cmb.findData(selected_key)))
+            cmb.setDisabled(False)
+
     LIST_UNCHECK_PROF = ['Оператор лазерных установок', 'Инженер-технолог']
     day = F.strtodate(data_nach).date()
     staff = _labor_costs_staff(self, day)
@@ -7983,25 +8032,27 @@ def trudozatraty(self, data_nach, data_kon, podrazd='-', *args, podrazd_key=None
     day_start = f'{day.isoformat()} 00:00:00'
     day_end = f'{(day + timedelta(days=1)).isoformat()} 00:00:00'
     journal_query = """
-        WITH totals AS (
-            SELECT j."ФИО", SUM(j."Подытог") AS "Сумм_Минут",
-                   SUM(j."Подытог_нормы") AS "Сумм_Минут_нормы",
-                   SUM(j."Минут_выгружено_ЕРП") AS "Минут_выгружено_ЕРП",
-                   MIN(m."Пномер") AS "Пномер"
-            FROM jurnal j
-            INNER JOIN naryad n ON j."Номер_наряда" = n."Пномер"
-            INNER JOIN mk m ON m."Пномер" = n."Номер_мк"
-            WHERE j."Подытог" <> 0 AND j."Статус" = 'Начат'
-              AND {journal_date} >= {day_start} AND {journal_date} < {day_end}
-            GROUP BY j."ФИО"
-        )
-        SELECT t.*, m."Номенклатура", m."Номер_заказа", m."Номер_проекта"
-        FROM totals t
-        INNER JOIN mk m ON m."Пномер" = t."Пномер"
-    """
+                    WITH totals AS (SELECT j."ФИО", \
+                                           SUM(j."Подытог")             AS "Сумм_Минут", \
+                                           SUM(j."Подытог_нормы")       AS "Сумм_Минут_нормы", \
+                                           SUM(j."Минут_выгружено_ЕРП") AS "Минут_выгружено_ЕРП", \
+                                           MIN(m."Пномер")              AS "Пномер" \
+                                    FROM jurnal j \
+                                             INNER JOIN naryad n ON j."Номер_наряда" = n."Пномер" \
+                                             INNER JOIN mk m ON m."Пномер" = n."Номер_мк" \
+                                    WHERE j."Подытог" <> 0 \
+                                      AND j."Статус" = 'Начат' \
+                                      AND {journal_date} >= {day_start} AND {journal_date} < {day_end}
+                    GROUP BY j."ФИО"
+                        )
+                    SELECT t.*, m."Номенклатура", m."Номер_заказа", m."Номер_проекта"
+                    FROM totals t
+                             INNER JOIN mk m ON m."Пномер" = t."Пномер" \
+                    """
     query = CSQ.SqlQuery(
         sqlite=journal_query.format(journal_date='datetime(j."Дата")', day_start='datetime(?)', day_end='datetime(?)'),
-        postgres=journal_query.format(journal_date='j."Дата"::timestamp', day_start='?::timestamp', day_end='?::timestamp'),
+        postgres=journal_query.format(journal_date='j."Дата"::timestamp', day_start='?::timestamp',
+                                      day_end='?::timestamp'),
     )
     rez_jur = CSQ.custom_request_c(self.bd_naryad, query, rez_dict=True, list_of_lists_c=[[day_start, day_end]])
     if rez_jur is False or rez_jur is None:
@@ -8011,9 +8062,9 @@ def trudozatraty(self, data_nach, data_kon, podrazd='-', *args, podrazd_key=None
     name_table = day.strftime('mtdz_%Y_%m_01')
     name_column = day.strftime('d_%Y_%m_%d')
     tabel = CSQ.custom_request_c(self.bd_users, f'''
-        SELECT "ФИО", "{name_column}" AS "Часы"
-        FROM "{name_table}" WHERE "Пномер" > 2
-    ''', rez_dict=True)
+            SELECT "ФИО", "{name_column}" AS "Часы"
+            FROM "{name_table}" WHERE "Пномер" > 2
+        ''', rez_dict=True)
     names = {' '.join(row['ФИО'].split()) for row in staff}
     minutes_by_name = defaultdict(int)
     for row in tabel or []:
@@ -8065,6 +8116,18 @@ def trudozatraty(self, data_nach, data_kon, podrazd='-', *args, podrazd_key=None
                     'Минут_выгружено_ЕРП': erp_text})
     rez = F.sort_by_column_c(rez, 'Соответствие_%')
     cmb.addItems(sorted(set_mk))
+    
+    def fnc_oform_filter(tbl,tblf, *args):
+        t = CQT.TableContext(tblf)
+        row = t.get_row(0)
+        #row.set_value("",'👷')
+        widget:CQT.QtWidgets.QComboBox = row.widget("")
+        widget.setCurrentText(row.value(""))
+        #CQT.apply_filtr_c(self, tblf,tbl)
+
+    self.filter_combo_dict_widget = {"": None}
+    self.fnc_oform_after_filter = fnc_oform_filter
+    
     return F.list_of_dicts_to_list_of_lists(rez)
 
 
@@ -9093,6 +9156,866 @@ INNER JOIN пл_ко ON пл_ко."НомПл" = plan."Пномер"
     return rez_list_plan
 
 
+def compare_nomen_tnved_code(self,vid_nomen_uuid:str)->list[dict]:
+    class SimpClsNomenclature(F._SimpMeta):
+        uuid: str
+        Артикул: str
+        НаименованиеПолное: str
+
+        DICT_ALIASES = {
+            "uuid": "uuid",
+            "Артикул": "Артикул",
+            "НаименованиеПолное": "НаименованиеПолное",
+        }
+
+    @dataclass
+    class Result:
+        block: str
+        status: str  # "ok" | "needs_review" | "unknown"
+        reason: str = ""
+        hits: list = field(default_factory=list)
+
+    def calc_vids():
+        list_sortament = [
+            'Винт с шестигранной головкой ГОСТ Р ИСО 4017 - M10x60-8.8-A6J',
+            'Винт с шестигранной головкой ГОСТ Р ИСО 4017 - M14x50-A2-70',
+            'Гайка шестигранная нормальная ГОСТ ISO 4032-M10-А2-70',
+            'Гайка шестигранная нормальная ГОСТ ISO 4032-M14-А2-70',
+            'Гайка шестигранная нормальная ГОСТ ISO 4032-M24-8-A6J',
+            'Гайка шестигранная нормальная ГОСТ ISO 4032-M24LH-8-A6J',
+            'Круг В1-16 ГОСТ 2590-2006 / 12Х18Н10Т ГОСТ 5949-2018',
+            'Круг В1-25 ГОСТ 2590-2006 / 09Г2С ГОСТ 19281-2014',
+            'Круг В1-30 ГОСТ 2590-2006 / 45 ГОСТ 1050-2013',
+            'Круг В1-45 ГОСТ 2590-2006 / 12Х18Н10Т ГОСТ 5949-2018',
+            'Круг В1-60 ГОСТ 2590-2006 / 12Х18Н10Т ГОСТ 5949-2018',
+            'Круг В1-80 ГОСТ 2590-2006 / 12Х18Н10Т ГОСТ 5949-2018',
+            'Круг В1-80 ГОСТ 2590-2006 / 45Х ГОСТ 4543-2016',
+            'Лист Б-ПН-1 ГОСТ 19903-2015 / 08Х13 ГОСТ 5582-75 1250 x 2500',
+            'Лист Б-ПН-10 ГОСТ 19903-2015 / 09Г2С ГОСТ 19281-2014 1500 x 3000',
+            'Лист Б-ПН-10ГОСТ 19903-2015 / 12Х18Н10Т ГОСТ 7350-77 1500 x 3000',
+            'Лист Б-ПН-12 ГОСТ 19903-2015 / 09Г2С ГОСТ 19281-2014 1500 x 3000',
+            'Лист Б-ПН-16 ГОСТ 19903-2015 / 09Г2С ГОСТ 19281-2014 1500 x 3000',
+            'Лист Б-ПН-16 ГОСТ 19903-2015 / 12Х18Н10Т ГОСТ 7350-77 1500 x 3000',
+            'Лист Б-ПН-2 ГОСТ 19903-2015 / Ст3сп5 ГОСТ 16523-97 1250 x 2500',
+            'Лист Б-ПН-3 ГОСТ 19903-2015 / 12Х18Н10Т ГОСТ 5582-75 1500 x 3000',
+            'Лист Б-ПН-5 ГОСТ 19903-2015 / 12Х18Н10Т ГОСТ 7350-77 1500 x 3000',
+            'Лист Б-ПН-6 ГОСТ 19903-2015 / 12Х18Н10Т ГОСТ 7350-77 1500 x 3000',
+            'Лист Б-ПН-8 ГОСТ 19903-2015 / 12Х18Н10Т ГОСТ 7350-77 1500 x 3000',
+            'Подшипниковый узел фланцевый UCF 208',
+            'Труба 32х3,5 ГОСТ 8734-75 / 09Г2С ГОСТ 8733-74',
+            'Труба 48x3 - 12Х18Н10Т ГОСТ 9941-22',
+            'Труба 60x5 - 12Х18Н10Т ГОСТ 9940-81',
+            'Шайба 10 12Х18Н10Т ГОСТ 6402-70',
+            'Шайба 14 12Х18Н10Т ГОСТ 6402-70',
+            'Шайба C.10.21 ГОСТ 11371-78',
+            'Шайба C.14.21 ГОСТ 11371-78',
+            'Шайба C.16.01.016 ГОСТ 11371-78',
+            'Шплинт 4х28.016 ГОСТ 397-79',
+            'Винт с шестигранной головкой ГОСТ Р ИСО 4017 - M10x60-A2-70',
+            'Винт с шестигранной головкой ГОСТ Р ИСО 4017 - M14x50-8.8-A6J',
+            'Лист Б-ПН-12 ГОСТ 19903-2015 / 12Х18Н10Т ГОСТ 7350-77 1500 x 3000',
+            'Лист Б-ПН-14 ГОСТ 19903-2015 / 12Х18Н10Т ГОСТ 7350-77 1500 x 3000',
+            'Лист Б-ПН-2 ГОСТ 19903-2015 / 09Г2С ГОСТ 19281-2014 1250 x 2500',
+            'Лист Б-ПН-25 ГОСТ 19903-2015 / 09Г2С ГОСТ 19281-2014 1500 x 3000',
+            'Труба 60х11-12Х18Н10Т ТУ 14-3Р-55-2001',
+            'Гайка шестигранная нормальная ГОСТ ISO 4032-M10-8-A6J',
+            'Гайка шестигранная нормальная ГОСТ ISO 4032-M14-8-A6J',
+            'Круг В1-24 ГОСТ 2590-2006 / 20 ГОСТ 1050-2013',
+            'Круг В1-25 ГОСТ 2590-2006 / 45 ГОСТ 1050-2013',
+            'Круг В1-45 ГОСТ 2590-2006 / 45 ГОСТ 1050-2013',
+            'Круг В1-60 ГОСТ 2590-2006 / 09Г2С ГОСТ 19281-2014',
+            'Лист Б-ПН-3 ГОСТ 19903-2015 / 09Г2С ГОСТ 19281-2014 1500 x 3000',
+            'Лист Б-ПН-5 ГОСТ 19903-2015 / 09Г2С ГОСТ 19281-2014 1500 x 3000',
+            'Лист Б-ПН-6 ГОСТ 19903-2015 / 09Г2С ГОСТ 19281-2014 1500 x 3000',
+            'Лист Б-ПН-8 ГОСТ 19903-2015 / 09Г2С ГОСТ 19281-2014 1500 x 3000',
+            'Труба 32х4 ГОСТ 8732-78 / Б20 ГОСТ 8731-74',
+            'Труба 50х4 ГОСТ 8732-78 / Б20 ГОСТ 8731-74',
+            'Труба 76х12-20 ТУ 14-3Р-55-2001',
+            'Шайба 10 65Г 016 ГОСТ 6402-70',
+            'Шайба 14 65Г 016 ГОСТ 6402-70',
+            'Шайба C.10.01.016 ГОСТ 11371-78',
+            'Шайба C.14.01.016 ГОСТ 11371-78',
+            'Шайба C.20.01.016 ГОСТ 11371-78',
+            'Шплинт 5х36.016 ГОСТ 397-79',
+            'Винт с шестигранной головкой ГОСТ Р ИСО 4017 - M10x40-8.8-A6J',
+            'Винт с шестигранной головкой ГОСТ Р ИСО 4017 - M8x50-8.8-A6J',
+            'Гайка шестигранная нормальная ГОСТ ISO 4032-M8-8-A6J',
+            'Грунт-эмаль АК-21 ТУ 20.30.12-031-43711444-2019 (серая)',
+            'Круг В1-25 ГОСТ 2590-2006 / 20 ГОСТ 1050-2013',
+            'Круг В1-36 ГОСТ 2590-2006 / 09Г2С ГОСТ 19281-2014',
+            'Круг В1-56 ГОСТ 2590-2006 / 45 ГОСТ 4543-2016',
+            'Круг В1-6 ГОСТ 2590-2006 / 20 ГОСТ 1050-2013',
+            'Лист Б-ПН-4 ГОСТ 19903-2015 / 09Г2С ГОСТ 19281-2014 1500 x 3000',
+            'Набивка уплотнительная АП 6х6 ГОСТ 5152-84',
+            'Подшипниковый узел фланцевый UCFL 204',
+            'Пруток ПКРН 35,0 БраЖ9-4 ГОСТ 1628-2019',
+            'Сварочная проволока Св-08Г2С 0,8 ГОСТ 2246-70',
+            'Сварочная проволока Св08Г2С 1,0 мм ГОСТ 2246-70',
+            'Труба 27х4 ГОСТ 8734-75 / 09Г2С ГОСТ 8733-74',
+            'Труба 34х4 ГОСТ 8734-75 / 09Г2С ГОСТ 8733-74',
+            'Шайба 8 65Г.016 ГОСТ 6402-70',
+            'Шайба C.8.01.016 ГОСТ 11371-78',
+            'Винт с шестигранной головкой ГОСТ Р ИСО 4017 - M12x30-8.8-A6J',
+            'Гайка шестигранная нормальная ГОСТ ISO 4032-M16-8-A6J',
+            'Гайка шестигранная нормальная ГОСТ ISO 4032-M16LH-8-A6J',
+            'Грунт-эмаль ХВ-0278 (серая) ТУ 6-27-174-2000',
+            'Круг В1-16 ГОСТ 2590-2006 / 20 ГОСТ 1050-2013',
+            'Лист Б-ПН-10 ГОСТ 19903-2015 / Ст3сп5 ГОСТ 14637-89 1500 x 3000',
+            'Лист Б-ПН-12 ГОСТ 19903-2015 /Ст3сп5 ГОСТ 16523-97 1500 x 3000',
+            'Лист Б-ПН-3 ГОСТ 19903-2015 / Ст3сп5 ГОСТ 16523-97 1500 x 3000',
+            'Лист Б-ПН-5 ГОСТ 19903-2015 / Ст3сп5 ГОСТ 14637-89 1500 x 3000',
+            'Лист Б-ПН-6 ГОСТ 19903-2015 / Ст3сп5 ГОСТ 14637-89 1500 x 3000',
+            'Лист Б-ПН-8 ГОСТ 19903-2015 / Ст3сп5 ГОСТ 14637-89 1500 x 3000',
+            'Подшипниковый узел фланцевый UCFL 208',
+            'Сварочная проволока Св08Г2С 1,2 мм ГОСТ 2246-70',
+            'Труба 48х3,5 ГОСТ 8734-75 / Б09Г2С ГОСТ 8733-74',
+            'Труба 60х12-20 ТУ 14-3Р-55-2001',
+            'Труба 60х5-20 ТУ 14-3Р-55-2001',
+            'Шайба 12 65Г 016 ГОСТ 6402-70',
+            'Шайба C.12.01.016 ГОСТ 11371-78',
+
+        ]
+        dict_vids = dict()
+        for it in list_sortament:
+            wet_req_text = f"""
+            ВЫБРАТЬ
+         ПРЕДСТАВЛЕНИЕ(УНИКАЛЬНЫЙИДЕНТИФИКАТОР(Номенклатура.ВидНоменклатуры)) КАК _ref,
+        Номенклатура.ВидНоменклатуры.Наименование КАК ВидНоменклатурыНаименование
+    ИЗ
+        Справочник.Номенклатура КАК Номенклатура
+    ГДЕ
+        Номенклатура.Наименование = "{it}"
+        """
+            key, data_rez = APIERP.get_wet_request(wet_req_text,  lazy_method_huours=1)
+
+            if key != 200:
+                CQT.msgbox(f'Ошибка получения данных, код ({key}) из ERP')
+                return
+            if not data_rez['data']:
+                print(f'Не найден {it}')
+                continue
+            row_rez =data_rez['data'][0]
+
+            dict_vids[row_rez['_ref']] = row_rez['ВидНоменклатурыНаименование']
+
+        print('|'.join(list(dict_vids.keys())))
+
+    #     self.calc_vids()
+
+    rezult = []
+    wet_req_text = f"""
+    ВЫБРАТЬ
+     ПРЕДСТАВЛЕНИЕ(УНИКАЛЬНЫЙИДЕНТИФИКАТОР(Номенклатура.Ссылка)) КАК uuid,
+    
+    Номенклатура.Артикул КАК Артикул,
+
+    Номенклатура.НаименованиеПолное КАК НаименованиеПолное
+    
+ИЗ
+    Справочник.Номенклатура КАК Номенклатура
+ГДЕ
+    Номенклатура.ВидНоменклатуры = &ВидНоменклатуры
+    
+"""
+    refs = APIERP.Refs_wet(wet_req_text)
+    ref_res = APIERP.Ref_wet('ВидНоменклатуры', 'Справочники.ВидыНоменклатуры', vid_nomen_uuid)
+    refs.add_ref(ref_res)
+
+    key, data_rez = APIERP.get_wet_request(wet_req_text, refs=refs,lazy_method_huours= 10)
+
+    if key != 200:
+        CQT.msgbox(f'Ошибка получения данных, код ({key}) из ERP')
+        return
+    data_rez = [SimpClsNomenclature._from_dict(_) for _ in data_rez['data']]
+
+    # ============================================================
+    # БЛОК 1. ПРАВИЛА КЛАССИФИКАЦИИ
+    # ============================================================
+    # (блок, [регэкспы], приоритет)
+    # приоритет: цветные металлы > крепёж > прокат стальной
+
+    # блоки, у которых парсим числовой размер
+    SIZE_BLOCKS = frozenset({
+        "fastener_bolt", "fastener_screw", "fastener_nut", "fastener_stud",
+        "fastener_washer", "fastener_pin", "fastener_other",
+        "pipe_fitting", "sealing_packing",
+        "rolled_steel_pipe", "rolled_steel_section", "rolled_steel_sheet",
+        "rolled_steel_round", "rolled_steel_rebar", "forging",
+        "rolled_titanium", "rolled_aluminum", "rolled_copper", "rolled_other",
+        "profiled_sheet", "titanium_sheet", "aluminum_sheet", "steel_strip",
+    })
+
+    # блоки ЛКМ/химии — парсим атрибуты, не размер
+    PAINT_BLOCKS = frozenset({
+        "paint_water", "paint_solvent", "paint_oil",
+        "paint_powder", "solvent", "putty",
+    })
+    BRAND_MAP = {
+        # brand (в normalize-форме) : (block, kind, polymer)
+        "hardtop": ("paint_solvent", "эмаль", "polyurethane"),  # Jotun полиуретан
+        "jotamastic": ("paint_solvent", "эмаль", "epoxy"),  # Jotun эпоксид
+        "jotun": ("paint_solvent", "эмаль", "other"),
+        "jotun_": ("paint_solvent", "эмаль", "other"),
+    }
+    RULES = [
+        ("profiled_sheet", [
+            r"профнастил", r"профилирован",
+            r"\bн\d{2,3}\s+\d+",  # Н57 750
+            r"\bс\d{2,3}\s+\d{3,4}\b",  # С21 1000 — но НЕ С255 4
+        ], 95),
+
+        ("titanium_sheet", [
+            r"(?:лист|плит|лент).*(?:\bвт1|\bтитан)",
+            r"(?:\bвт1|\bтитан).*(?:лист|плит)",
+        ], 94),
+
+        ("aluminum_sheet", [
+            r"(?:лист|плит).*(?:алюмин|\bал\.|\bамг|\bамц|\bад|\bд16|\bв95|\b1915|\b1561)",
+            r"(?:алюмин|\bал\.|\bамг|\bамц|\bад|\bд16|\bв95|\b1915|\b1561).*(?:лист|плит)",
+        ], 93),
+
+        ("steel_strip", [r"\bлент"], 92),
+
+        ("rolled_titanium", [r"\bвт1", r"\bтитан"], 90),
+        ("rolled_aluminum", [
+            r"алюмин", r"\bал\.", r"\bамг", r"\bамц",
+            r"\bад\b", r"\bад\d", r"\bд16", r"\bв95", r"\b1915", r"\b1561",
+        ], 90),
+        ("rolled_copper", [r"\bмед[ьи]\b", r"латун", r"бронз"], 90),
+
+        # ЛКМ и химия — ВЫШЕ rolled_other
+        ("paint_powder", [r"\bпорошков"], 96),
+        ("paint_water", [
+            r"водоэмульс", r"водно[.\s-]?дисперс",
+            r"водн\w*\s*эмульс", r"латексн",
+        ], 95),
+        ("paint_oil", [
+            r"\bмаслян", r"\bма[\s-]?\d{2,3}\b", r"\bолиф",
+        ], 95),
+
+        ("paint_solvent", [
+            r"\bэмал", r"\bгрунт", r"\bлак\b", r"\bкраск",
+            r"\bбелил", r"\bпокрыт", r"\bцинкор",
+            r"\bкомпозици", r"\bлкм\b",
+            r"\bорганосиликат", r"\bполисилоксан",
+            r"\bполиситэк", r"\bцерта\b", r"\bcerta\b",
+            r"\bармокот",  # ← новое: Армокот F100
+            r"\bко[\s-]?\d{3,4}",
+        ], 94),
+
+        # ПОНИЖЕН с 97 → 90: комплект «Грунт + отвердитель» уйдёт в paint_solvent
+        ("paint_hardener", [r"\bотвердит"], 90),
+
+        ("solvent", [
+            r"\b646\b", r"\b647\b", r"\b648\b",
+            r"нефрас", r"уайт[.\s-]?спирит",
+            r"растворит", r"разбавит",
+        ], 94),
+        ("putty", [r"шпатл", r"замазк"], 94),
+
+        # металлы — ниже ЛКМ
+        ("rolled_other", [r"никел", r"\bцинк"], 90),
+
+        # НОВОЕ: арматура и поковки
+        ("rolled_steel_rebar", [r"\bарматур"], 15),
+        ("forging", [r"\bпоковк", r"\bпоков"], 15),
+
+        ("fastener_bolt", [r"\bболт"], 55),
+        ("fastener_screw", [r"\bвинт", r"\bшуруп", r"\bсаморез", r"\bсамонареза"], 55),
+        ("fastener_nut", [r"\bгайк"], 55),
+        ("fastener_stud", [r"\bшпильк"], 55),
+        ("fastener_pin", [r"\bшплинт", r"\bштифт"], 50),
+        ("fastener_washer", [r"\bшайб"], 50),
+        ("fastener_other", [r"\bзакл[её]пк", r"\bанкер", r"\bдюбел"], 45),
+
+        ("sealing_packing", [r"набивк", r"\bграфлекс", r"\bфум\b", r"\bтрг\b"], 85),
+        ("cable_gland", [r"\bwiska", r"\bemug", r"кабельн\w*\s*ввод"], 80),
+        ("bearing_unit", [
+            r"подшипников\w*\s+узел",
+            r"\buс?[cf]p?\s*\d", r"\bucfl?\s*\d", r"\buct\s*\d",
+            r"\bsn[hl]?\s*\d", r"\bsng\s*\d",
+        ], 30),
+        ("bearing", [r"\bподшипник"], 25),
+        ("steel_ball", [r"\bшарик\b", r"\bшары?\b"], 25),
+
+        ("pipe_fitting", [r"муфт", r"\bфлан", r"\bотвод", r"тройник",
+                          r"\bниппел", r"\bсгон"], 20),
+
+        ("rolled_steel_pipe", [r"\bтруб"], 10),
+        ("rolled_steel_section", [r"уголок", r"швеллер", r"двутавр",
+                                  r"\bполос[аы]\b", r"\bпрофиль\b"], 10),
+        ("rolled_steel_sheet", [r"\bлист", r"\bлистов", r"\bрулон",
+                                r"\bплит", r"\bоц\b", r"оцинк"], 10),
+        ("rolled_steel_round", [r"\bкруг\b", r"\bпруток", r"\bпрут\b",
+                                r"\bстержень", r"\bкатанк"], 10),
+        ("rolled_copper", [
+            r"\bмед[ьи]\b", r"латун", r"бронз",
+            r"\bбр[а-яё]*\d",  # БрО6, Бр05, БраЖ9
+            r"\bлс?\d",  # ЛС59, Л63
+            r"\bдкр|пкрн",  # ДКРВТ/ДКРНМ/ДКРНП, ПКРН/ПКРНК/ПКРНТ/ПКРНХ
+        ], 90),
+    ]
+
+    # ГОСТ/ТУ/DIN/ISO — шум для поиска
+    NOISE = re.compile(r"(гост|ту|din|iso|gost|стб)\s*[\d\-–\.]+", re.IGNORECASE)
+
+    # признаки размера: [мm]\d+ — и кириллица, и латиница, без \b
+    REQUIRED_HINTS = {
+
+        "SHEET_SIZE": r"\d+[.,]\d+|\b\d{1,2}\b|\d+\s*[xх]\s*\d+",
+        "fastener_bolt": r"[мm]?\s*\d+[.,]?\d*\s*[xх]\s*\d+|[мm]\d+",
+        "fastener_screw": r"[мm]?\s*\d+[.,]?\d*\s*[xх]\s*\d+|[мm]\d+",
+        "fastener_nut": r"[мm]\d+|\b\d{1,3}\b",  # М14, m14, 2М12, АМ16 — всё ловится
+        "fastener_pin":    r"\d",
+        "fastener_washer": r"(?<!\d)\d{1,3}(?:[.,]\d+)?(?!\d)",
+        "fastener_stud": r"[мm]\d+",
+        "rolled_steel_round": r"(?<!\d)\d{1,3}(?!\d)",
+        "rolled_steel_section": r"\d+",
+        "rolled_steel_pipe": r"\d+\s*[xх]\s*\d+",
+        "rolled_steel_rebar": r"\b\d{1,3}\b",
+        "forging": r"\b\d{1,4}\b",
+        "rolled_titanium": r"\b\d{1,3}\b|\d+\s*[xх]\s*\d+",
+        "pipe_fitting": r"\d+",
+        "rolled_aluminum": r"\d+",
+        "rolled_copper": r"\d+",
+        "cable_gland": r"\d+",
+        "sealing_packing": r"\d+",
+        "profiled_sheet": r"\d+[.,]\d+|\b\d{1,2}\b|\d+\s*[xх]\s*\d+",
+        "titanium_sheet": r"\d+[.,]\d+|\b\d{1,2}\b|\d+\s*[xх]\s*\d+",
+        "aluminum_sheet": r"\d+[.,]\d+|\b\d{1,2}\b|\d+\s*[xх]\s*\d+",
+        "steel_strip": r"\d+[.,]\d+|\b\d{1,2}\b|\d+\s*[xх]\s*\d+",
+        "rolled_steel_sheet": r"\d+[.,]\d+|\b\d{1,2}\b|\d+\s*[xх]\s*\d+",
+        "bearing": r"\d",
+        "bearing_unit": r"\d",
+        "steel_ball": r"\d",
+    }
+
+    def parse_bearing(name: str, block: str):
+        s = normalize(name or "")
+        out = {"btype": "", "bore": ""}
+
+        # ---------- 1) описательное слово ----------
+        if re.search(r"\bигольчат", s):
+            out["btype"] = "needle"
+        elif re.search(r"\bшариков|\bшарик\b", s):
+            out["btype"] = "ball"
+        elif re.search(r"\bроликов", s):
+            out["btype"] = "roller"
+        elif re.search(r"\bшарик", s):
+            out["btype"] = "ball"
+
+        # ---------- 2) упорный ----------
+        if re.search(r"\bупорн", s):
+            base = out["btype"] or "ball"  # «упорный» без типа = шариковый упорный
+            out["btype"] = f"{base}_thrust"
+
+        # ---------- 3) из обозначения ----------
+        if not out["btype"]:
+            # главный цифровой токен 3–7 цифр (6-107, 6203, 1000908)
+            m = re.search(r"(?<![\d.])(\d{3,7})(?![\d.])", s)
+            if m:
+                num = m.group(1)
+
+                # 3.1 ISO 4-значные (6203, 6305, 7204, 8105)
+                if len(num) == 4:
+                    a, b = num[0], num[1]
+                    if a == "6" and b in "2345":
+                        out["btype"] = "ball"  # 62xx/63xx — шариковый радиальный
+                    elif a == "7" and b in "2345":
+                        out["btype"] = "tapered"  # 72xx/73xx — конический роликовый
+                    elif a == "8" and b in "1234":
+                        out["btype"] = "ball_thrust"  # 81xx/82xx — шариковый упорный
+                    elif a == "9":
+                        out["btype"] = "roller_thrust"  # 9xxx — роликовый упорный
+
+                # 3.2 ГОСТ 3-значные (208, 304, 113) — шариковый радиальный
+                if not out["btype"] and len(num) == 3 and num[0] in "1234":
+                    out["btype"] = "ball"
+
+                # 3.3 ГОСТ 4-значные (1xxx..9xxx) — по первой цифре
+                if not out["btype"] and len(num) == 4 and num[0] != "0":
+                    gost_map = {
+                        "1": "ball_spherical",
+                        "2": "roller_cyl",
+                        "3": "roller_spherical",
+                        "4": "needle",
+                        "5": "roller_spiral",
+                        "6": "ball_angular",
+                        "7": "tapered",
+                        "8": "ball_thrust",
+                        "9": "roller_thrust",
+                    }
+                    out["btype"] = gost_map.get(num[0], "")
+
+                # 3.4 5+ цифр — срезаем префикс точности (1000908 → 00908 → 908)
+                if not out["btype"] and len(num) >= 5:
+                    core = num.lstrip("0123456789"[:1])  # срезаем первую цифру (класс точности)
+                    core = num[1:]
+                    m2 = re.match(r"(\d{3,4})", core)
+                    if m2:
+                        sub = m2.group(1)
+                        if len(sub) == 3 and sub[0] in "1234":
+                            out["btype"] = "ball"
+                        elif len(sub) == 4 and sub[0] in "123456789":
+                            gost_map = {"1": "ball_spherical", "2": "roller_cyl",
+                                        "3": "roller_spherical", "4": "needle",
+                                        "5": "roller_spiral", "6": "ball_angular",
+                                        "7": "tapered", "8": "ball_thrust",
+                                        "9": "roller_thrust"}
+                            out["btype"] = gost_map.get(sub[0], "")
+
+        # ---------- 4) bore (внутренний диаметр) ----------
+        # 4.1 явные габариты 10х26х8, 35x62x14
+        m = re.search(r"(\d+)\s*[xх]\s*(\d+)\s*[xх]\s*(\d+)", s)
+        if m:
+            out["bore"] = int(m.group(1))
+        else:
+            # 4.2 из обозначения: последние 2 цифры = код диаметра (00→10, 01→12, 02→15, 03→17, NN→NN*5)
+            m = re.search(r"(?<![\d.])(\d{3,7})(?![\d.])", s)
+            if m:
+                dcode = int(m.group(1)[-2:])
+                if dcode == 0:
+                    out["bore"] = 10
+                elif dcode == 1:
+                    out["bore"] = 12
+                elif dcode == 2:
+                    out["bore"] = 15
+                elif dcode == 3:
+                    out["bore"] = 17
+                elif dcode >= 4:
+                    out["bore"] = dcode * 5
+
+        return out
+    def parse_paint(name: str, block: str):
+        s = normalize(name or "")
+        out = {"kind": "", "medium": "", "polymer": ""}
+
+        # ---- kind ----
+        if re.search(r"\bэмал", s):
+            out["kind"] = "эмаль"
+        elif re.search(r"\bгрунт", s):
+            out["kind"] = "грунт"
+        elif re.search(r"\bлак\b", s):
+            out["kind"] = "лак"
+        elif re.search(r"\bкраск", s):
+            out["kind"] = "краска"
+        elif re.search(r"\bшпатл", s):
+            out["kind"] = "шпатлёвка"
+        elif re.search(r"\bолиф", s):
+            out["kind"] = "олифа"
+        elif re.search(r"\bбелил", s):
+            out["kind"] = "белила"
+        elif re.search(r"\bпокрыт", s):
+            out["kind"] = "покрытие"
+        elif re.search(r"\bкомпозици", s):
+            out["kind"] = "композиция"
+        elif re.search(r"\bполиситэк", s):
+            out["kind"] = "композиция"  # ← новое
+        elif re.search(r"\bцерта\b|\bcerta\b", s):
+            out["kind"] = "эмаль"  # ← новое (термостойкая)
+        elif re.search(r"\bцинкор", s):
+            out["kind"] = "покрытие"  # ← новое
+        elif re.search(r"\bлкм\b", s):
+            out["kind"] = "лкм"
+        elif re.search(r"\bрастворит|\bнефрас|\bуайт", s):
+            out["kind"] = "растворитель"
+        elif re.search(r"\bотвердит", s):
+            out["kind"] = "отвердитель"
+
+        # ---- medium ----
+        if block == "paint_powder":
+            out["medium"] = "powder"
+        elif re.search(r"водоэмульс|водно[.\s-]?дисперс|водн\w*\s*эмульс|латексн", s):
+            out["medium"] = "water"
+        elif re.search(r"\bмаслян|\bолиф|\bма[\s-]?\d", s):
+            out["medium"] = "oil"
+        elif re.search(r"\bрастворит|\bнефрас|\bуайт", s):
+            out["medium"] = "solvent"
+        else:
+            out["medium"] = "solvent"
+
+        # ---- polymer ----
+        if block == "paint_powder":
+            # порошковые: PE = полиэстер, EP = эпоксид, PU = полиуретан
+            if re.search(r"\bpe[\s-]?\d|полиэфир", s):
+                out["polymer"] = "polyester_alkyd"
+            elif re.search(r"\bep[\s-]?\d|эпоксид", s):
+                out["polymer"] = "epoxy"
+            elif re.search(r"\bpu[\s-]?\d|полиуретан", s):
+                out["polymer"] = "polyurethane"
+            else:
+                out["polymer"] = "other"
+        elif re.search(r"органосиликат|кремнийорган|\bко[\s-]?\d{3}"
+                       r"|полисилоксан|силикон|полиситэк", s):
+            out["polymer"] = "silicone"
+        elif re.search(r"силикат|цинк[.\s-]?силикат|этилсиликат", s):
+            out["polymer"] = "silicate"
+        elif re.search(r"акрил|винил|\bхв[\s-]?\d|\bхс[\s-]?\d|перхлорвинил", s):
+            out["polymer"] = "acrylic_vinyl"
+        elif re.search(r"полиэфир|алкид|\bпф[\s-]?\d|\bгф[\s-]?\d|\bфл[\s-]?\d", s):
+            out["polymer"] = "polyester_alkyd"
+        elif re.search(r"эпоксид|\bэп[\s-]?\d", s):
+            out["polymer"] = "epoxy"
+        elif re.search(r"полиуретан|\bпу\b|\bpur\b", s):
+            out["polymer"] = "polyurethane"
+        elif re.search(r"нитроцеллюлоз|\bнц[\s-]?\d", s):
+            out["polymer"] = "nitro"
+        elif re.search(r"битум", s):
+            out["polymer"] = "bitumen"
+        elif re.search(r"\bма[\s-]?\d|\bмаслян|\bолиф", s):
+            out["polymer"] = "oil"
+        else:
+            out["polymer"] = "other"
+
+        return out
+    def parse_size(name: str, block: str, art: str = ""):
+        s = normalize(name or "")
+        if not s:
+            return None
+
+        def _num(x: str):
+            """'4,2' или '4.2' → 4.2; '4' → 4; кривое → None."""
+            x = x.replace(",", ".")
+            try:
+                f = float(x)
+                return int(f) if f.is_integer() else f
+            except (ValueError, TypeError):
+                return None
+
+        def _clean_rod(s):
+            """Убирает марки, префиксы, маркеры — оставляет только размер."""
+            s = s.split("/")[0]  # 1. отрезать марку после "/"
+
+            # 2. бронза: БрО6Ц6С3, Бр05Ц5С5, БраЖ9-4, БрАЖ9-4
+            s = re.sub(r"\bбр[а-яё]*\d[\dа-яё\-]*", " ", s)
+            # 3. латунь: ЛС59-1, Л63
+            s = re.sub(r"\bлс?\d[\d\-]*", " ", s)
+            # 4. медь: М1, М2, М3
+            s = re.sub(r"\bм[123]\b", " ", s)
+            # 5. алюминий: АМг6, АМц, АД31, Д16, В95, 1915, 1561
+            s = re.sub(r"\bамг\d*", " ", s)
+            s = re.sub(r"\bамц\b", " ", s)
+            s = re.sub(r"\bад\d*", " ", s)
+            s = re.sub(r"\bд\d+\b", " ", s)
+            s = re.sub(r"\bв95\b", " ", s)
+            s = re.sub(r"\b1915\b", " ", s)
+            s = re.sub(r"\b1561\b", " ", s)
+            # 6. титан: ВТ1-0 (после normalize — "вт1 0")
+            s = re.sub(r"\bвт1[\s\-]?0\b", " ", s)
+            # 7. сталь: 09Г2С, 12Х1МФ, 40Х, 20Х13, 12Х18Н10Т
+            s = re.sub(r"\b\d{2}[хx][а-яё\d]*", " ", s)
+            s = re.sub(r"\b\d[хx][а-яё\d]*", " ", s)  # 9ХС, 8Х4, 5ХНМ
+            # 8. Ст3сп5
+            s = re.sub(r"\bст\d+[а-яё0-9]*", " ", s)
+            # 9. С255, С345
+            s = re.sub(r"\bс\d{3}\b", " ", s)
+            # 10. ЧХ3, ЧХ16
+            s = re.sub(r"\bчх\d+", " ", s)
+            # 11. У8А, У10А, А240С, Д16
+            s = re.sub(r"\b[а-яё]\d+[а-яё0-9]*", " ", s)
+            # 12. AISI 304, AISI 310S
+            s = re.sub(r"\baisi\s*\d+[a-z]*", " ", s)
+            # 13. В1, B1, В-1, В2
+            s = re.sub(r"\b[вb][\s\-]?\d{1,2}\b", " ", s)
+            # 14. В-II, B-I, II, IV
+            s = re.sub(r"\b[вb][\s\-]*(?:i{1,3}|iv)\b", " ", s)
+            s = re.sub(r"\b(?:i{1,3}|iv)\b", " ", s)
+            # 15. НД, h9 (латиница+цифра)
+            s = re.sub(r"\bнд\b", " ", s)
+            s = re.sub(r"\b[a-z]\d+\b", " ", s)
+            # 16. одиночные буквы (У, С, ...)
+            s = re.sub(r"\b[а-яё]\b", " ", s)
+            return s
+
+        def _find_thickness(s2: str):
+            """Толщина листа: дробное приоритетно, иначе целое 1–30, без марок."""
+            s3 = re.sub(r"\bвт1[-\s]?0\b", " ", s2)
+            s3 = re.sub(r"\bамг\S*\b", " ", s3)
+            s3 = re.sub(r"\bамц\S*\b", " ", s3)
+            s3 = re.sub(r"\bад-?[0-9]*[а-я0-9]*\b", " ", s3)
+            s3 = re.sub(r"\b[0-9]{2}х[0-9]{2}[а-я0-9]*\b", " ", s3)
+            s3 = re.sub(r"\bст[0-9]+[а-я0-9]*\b", " ", s3)
+            s3 = re.sub(r"\b[а-я][0-9]+[а-я0-9]*\b", " ", s3)
+            m = re.search(r"(\d+[.,]\d+)", s3)
+            if m:
+                return _num(m.group(1))
+            for mm in re.finditer(r"\b(\d{1,2})\b", s3):
+                v = int(mm.group(1))
+                if 1 <= v <= 30:
+                    return v
+            return None
+
+        # ---------- ГАЙКА / ШПИЛЬКА: только М-размер, DxL не применяем ----------
+        if block in ("fastener_nut", "fastener_stud"):
+            # М с шагом (М20х1.5, M24x2)
+            m = re.search(r"[мm]\s*(\d{1,3})(?:[хx]\s*\d)", s)
+            if m:
+                return int(m.group(1))
+            # просто М (М14, M12LH, 2М12, АМ16)
+            m = re.search(r"[мm]\s*(\d{1,3})(?![0-9])", s)
+            if m:
+                return int(m.group(1))
+            # контргайки / накидные без М
+            if block == "fastener_nut" and re.search(r"контр[о]?г|накидн", s):
+                m = re.search(r"\b(\d{1,3})\b", s)
+                if m:
+                    return int(m.group(1))
+            return None
+
+        # ---------- БОЛТ / ВИНТ: М-размер, затем DxL ----------
+        if block in ("fastener_bolt", "fastener_screw"):
+            # М с шагом
+            m = re.search(r"[мm]\s*(\d{1,3})(?:[хx]\s*\d)", s)
+            if m:
+                return int(m.group(1))
+            # просто М
+            m = re.search(r"[мm]\s*(\d{1,3})(?![0-9])", s)
+            if m:
+                return int(m.group(1))
+            # DxL без М (Болт 20х80, Винт 4,2x16)
+            m = re.search(r"(\d+(?:[.,]\d+)?)\s*[xх]\s*(\d+(?:[.,]\d+)?)", s)
+            if m:
+                return _num(m.group(1))
+            return None
+
+        # ---------- ШПЛИНТ / ШТИФТ: DxL, D — float ----------
+        if block == "fastener_pin":
+            s2 = re.sub(r"\.\d{2,3}\b", " ", s)  # .016, .2 (покрытие)
+            s2 = re.sub(r"\bоц\b", " ", s2)  # оцинкованный
+            m = re.search(r"(\d+(?:[.,]\d+)?)\s*[xх]\s*(\d+(?:[.,]\d+)?)", s2)
+            if m:
+                return _num(m.group(1))
+            return None
+
+        # ---------- ШАЙБА: только диаметр ----------
+        if block == "fastener_washer":
+            s2 = re.sub(r"\b\d{2}[хx][а-яё\d]*", " ", s)  # марка 20Х23Н18
+            m = re.search(r"[мm]\s*(\d{1,3})(?:[.,]\d+)?(?!\d)", s2)
+            if m:
+                return _num(m.group(1))
+            m = re.search(r"\bс\s*(\d{1,3})(?:[.,]\d+)?(?!\d)", s2)
+            if m:
+                return _num(m.group(1))
+            m = re.search(r"(?<!\d)(\d{1,3}(?:[.,]\d+)?)(?!\d)", s2)
+            if m:
+                return _num(m.group(1))
+            if art:
+                m = re.search(r"\((\d{1,3})\)", art)
+                if m:
+                    return int(m.group(1))
+            return None
+
+        # ---------- ФИТИНГИ ----------
+        if block == "pipe_fitting":
+            m = re.search(r"\b(\d{1,3})\b", s)
+            if m:
+                return int(m.group(1))
+            return None
+
+            # ---------- ТРУБЫ ----------
+        if block == "rolled_steel_pipe":
+            m = re.search(r"(\d+(?:[.,]\d+)?)\s*[xх]\s*(\d+(?:[.,]\d+)?)", s)
+            if m:
+                return f"{_num(m.group(1))}x{_num(m.group(2))}"
+            return None
+
+        # ---------- ЦВЕТНОЙ ПРОКАТ / ТИТАН: труба → DxS, пруток → D ----------
+        if block in ("rolled_aluminum", "rolled_copper", "rolled_titanium"):
+            if re.search(r"\bтруб", s):
+                m = re.search(r"(\d+(?:[.,]\d+)?)\s*[xх]\s*(\d+(?:[.,]\d+)?)", s)
+                if m:
+                    return f"{_num(m.group(1))}x{_num(m.group(2))}"
+                return None
+            # пруток → падает в общую круговую ветку ниже
+
+        # ---------- КРУГ / ПРУТОК / АРМАТУРА / ПОКОВКА / ЦВЕТНОЙ ПРУТОК ----------
+        if block in ("rolled_steel_round", "rolled_steel_rebar", "forging",
+                     "rolled_titanium", "rolled_aluminum", "rolled_copper"):
+            s_clean = _clean_rod(s)
+            m = re.search(r"(?<!\d)(\d{1,3}(?:[.,]\d+)?)(?!\d)", s_clean)
+            if m:
+                return _num(m.group(1))
+            return None
+
+        # ---------- ЛИСТ / ПРОФНАСТИЛ / ЛЕНТА / ТИТАН-ЛИСТ / АЛЮМИНИЙ-ЛИСТ ----------
+        if block in ("rolled_steel_sheet", "profiled_sheet", "steel_strip",
+                     "titanium_sheet", "aluminum_sheet"):
+            m = re.search(
+                r"(\d+(?:[.,]\d+)?)\s*[xх]\s*(\d+(?:[.,]\d+)?)\s*[xх]\s*(\d+(?:[.,]\d+)?)",
+                s,
+            )
+            if m:
+                return (f"{_num(m.group(1))}x{_num(m.group(2))}x{_num(m.group(3))}")
+
+            m = re.search(r"(\d+(?:[.,]\d+)?)\s*[xх]\s*(\d+(?:[.,]\d+)?)", s)
+            if m:
+                a, b = _num(m.group(1)), _num(m.group(2))
+                if (isinstance(a, (int, float)) and isinstance(b, (int, float))
+                        and a >= 100 and b >= 100):
+                    rest = s[:m.start()] + " " + s[m.end():]
+                    t = _find_thickness(rest)
+                    if t is not None:
+                        return f"{t}x{a}x{b}"
+                    return f"{a}x{b}"
+                return f"{a}x{b}"
+
+            m = re.search(r"(?:\bs\s*=\s*|толщ\w*\s*)?(\d+(?:[.,]\d+)?)\s*мм", s)
+            if m:
+                return _num(m.group(1))
+            m = re.search(r"\bs\s*=\s*(\d+(?:[.,]\d+)?)", s)
+            if m:
+                return _num(m.group(1))
+
+            return _find_thickness(s)
+
+        # ---------- НАБИВКИ ----------
+        if block == "sealing_packing":
+            m = re.search(r"(\d+(?:[.,]\d+)?)\s*[xх]\s*(\d+(?:[.,]\d+)?)", s)
+            if m:
+                return f"{_num(m.group(1))}x{_num(m.group(2))}"
+            m = re.search(r"ду\s*(\d+)", s)
+            if m:
+                return f"Ду{int(m.group(1))}"
+            m = re.search(r"(\d+(?:[.,]\d+)?)\s*мм", s)
+            if m:
+                return _num(m.group(1))
+            return None
+
+        return None
+    def parse_material(name: str, block: str) -> str:
+        s = normalize(name or "")
+        if block == "sealing_packing":
+            if re.search(r"асбест|(^|\s)ап|(^|\s)ас|(^|\s)апк|аги", s):
+                return "asbestos"  # 6812
+            if re.search(r"графлекс|терморасширен|(^|\s)трг|графит", s):
+                return "graphite"  # 6815
+            if re.search(r"\bфум\b|птфэ|тефлон|фторопласт", s):
+                return "ptfe"  # 3926/8484
+            return "other"  # 8484
+        return ""
+
+    def normalize(name: str) -> str:
+        if not isinstance(name, str):
+            return ""
+        s = name.lower().replace("ё", "е")
+        s = s.replace(",", ".")
+        s = NOISE.sub(" ", s)
+        s = re.sub(r"[^\wа-я.]+", " ", s)
+        s = re.sub(r"\s+", " ", s).strip()
+        return s
+
+    def classify_ex(name: str, art: str = "") -> Result:
+        s = normalize(name or "")
+        if not s:
+            return Result("unknown", "unknown", "пустое наименование")
+
+        hits = []
+        for block, patterns, prio in RULES:
+            for p in patterns:
+                if re.search(p, s):
+                    hits.append((block, prio))
+                    break
+
+        if not hits:
+            # бренды без родового слова
+            for brand, (blk, kind, poly) in BRAND_MAP.items():
+                if brand in s:
+                    return Result(blk, "ok", f"brand:{brand}", [blk])
+            # fallback на артикул
+            if art:
+                r2 = classify_ex(art, "")
+                if r2 is not None and r2.status != "unknown":
+                    r2.reason = "определено по артикулу"
+                    return r2
+            return Result("unknown", "unknown", "нет ключевых слов")
+
+        hits.sort(key=lambda x: -x[1])
+        top_prio = hits[0][1]
+        top_blocks = [b for b, p in hits if p == top_prio]
+        block = top_blocks[0]
+
+        if len(top_blocks) > 1:
+            return Result(
+                block, "needs_review",
+                f"конфликт блоков: {', '.join(sorted(set(top_blocks)))}",
+                [b for b, _ in hits],
+            )
+
+        hint = REQUIRED_HINTS.get(block)
+        if hint and not re.search(hint, s):
+            return Result(
+                block, "needs_review",
+                "нет размера/марки в наименовании",
+                [b for b, _ in hits],
+            )
+
+        return Result(block, "ok", "", [b for b, _ in hits])
+    # ============================================================
+    # БЛОК 2. ГЕНЕРАЦИЯ РЕЗУЛЬТАТА
+    # ============================================================
+    def generate_blocks(rows):
+        out = []
+        for r in rows:
+            res = classify_ex(r.НаименованиеПолное or "", r.Артикул or "")
+            if res is None:
+                res = Result("unknown", "unknown", "classify_ex вернул None")
+            elif res.block in ("bearing", "bearing_unit", "steel_ball"):
+                b = parse_bearing(r.НаименованиеПолное, res.block)
+                row["size"] = ""
+                row["kind"] = ""
+                row["medium"] = ""
+                row["polymer"] = ""
+                row["btype"] = b["btype"]
+                row["bore"] = b["bore"] if b["bore"] is not None else ""
+
+            elif res.block in PAINT_BLOCKS:
+                ...
+                row["btype"] = ""
+                row["bore"] = ""
+            elif res.block in SIZE_BLOCKS:
+                ...
+                row["btype"] = ""
+                row["bore"] = ""
+            else:
+                ...
+                row["btype"] = ""
+                row["bore"] = ""
+            row = {
+                "uuid": r.uuid,
+                "Артикул": r.Артикул,
+                "НаименованиеПолное": r.НаименованиеПолное,
+                "block": res.block,
+                "status": res.status,
+                "reason": res.reason,
+                "hits": ", ".join(res.hits) if res.hits else "",
+            }
+            # ... вилка size / paint — как раньше ...
+            out.append(row)
+
+        # ... сортировка, Counter, print ...
+        return out
+    stats = generate_blocks(data_rez)
+
+    # ============================================================
+    # БЛОК 3. ОФОРМЛЕНИЕ ТАБЛИЦЫ
+    # ============================================================
+
+
+    def fnc_oform(tbl, *args):
+        t = CQT.TableContext(tbl)
+        t.tbl.setStyleSheet(CQT.MES_EDIT_CSS)
+        t.hide_if_not_dev(CFG, True)
+        for name_field in t.nf.keys():
+            if t.width(name_field) > 500:
+                t.set_width(name_field, 500)
+
+        for row in t.rows():
+            pass
+
+    self.autotype_report_table = True
+    self.DICT_ALIASES_FIELDS_REPORT = dict()
+    return stats, fnc_oform
+
 def statistics_frequency_nomenclature(self, nach:datetime.datetime, konec:datetime.datetime):
     class SimpClsErp(F._SimpMeta):
         НоменклатураКод: str
@@ -9198,10 +10121,82 @@ def statistics_frequency_nomenclature(self, nach:datetime.datetime, konec:dateti
     self.DICT_ALIASES_FIELDS_REPORT = dict()
     return rezult, fnc_oform
 
+def backlog_workshop_summary_with_table(self,selected_podr_code):
+    def calc_predict_summ_n_sm(name_table: str)->float:
+        data_secondary_months = CSQ.custom_request_c(CFG_prj.db_kplan, f"""
+           SELECT * FROM {name_table} where "Подразделение" in ({CSQ.prepare_list_to_tuple(tabels_secondary_months)})
+
+       """, rez_dict=True)
+        summ_hours = 0
+        for row in data_secondary_months:
+            summ_table_hours = sum([val for day, val in row.items() if F.is_date(day, "d_%Y_%m_%d")])
+            summ_hours += summ_table_hours
+        return round(summ_hours / 8, 2)
+
+    def calc_summ_ramins()->float:
+        summ_n_sm = 0
+        table_backlog_workshop , nothing_important = backlog_workshop(self, selected_podr_code)
+        for row in table_backlog_workshop:
+            summ_n_sm += row['trdz_remains']
+        return round(summ_n_sm, 2)
+
+    rez_spis = []
+
+    name_etap = self.DICT_RC[selected_podr_code]['etaps_name']
+    vids_rab = [_['Вид_работ'] for _ in self.DICT_VID_RABOT.values() if _['Группы_для_отчетов'] == name_etap]
+    tabels_secondary_months = set( [_['name_tbl'] for _ in self.DICT_VID_RABOT.values() if _['Группы_для_отчетов'] == name_etap])
+    data_tabel = CSQ.custom_request_c(CFG_prj.db_kplan,f"""
+        SELECT SUM(normo_smen) as summ_normo_smen FROM plan_tabel_workforce where 
+        month = "{F.start_end_dates_c(format_out="%Y-%m-%d",vid='m')[0]}" and
+        vid_rabot in ({CSQ.prepare_list_to_tuple(vids_rab)}) and poki == {CFG_o.place.poki}
+        
+        ;
+    """,rez_dict=True,one=True)
+    if not data_tabel:
+        raise Exception('Нет данных по табелю')
+    summ_normo_smen = data_tabel['summ_normo_smen']
+    summ_ramins = calc_summ_ramins()
+
+
+
+    rez_spis.append({'План н-смен':f'{summ_normo_smen}',
+                     'Остаток н-смен':f'{summ_ramins}',
+                     'Недозагрузка н-смен':f'{round(summ_normo_smen-summ_ramins ,2)}'})
+
+    ADDIT_MONTHS = 2
+
+    for i in range(ADDIT_MONTHS):
+        next_month_str = F.start_end_dates_c(F.add_months(F.now(''),i),format_in = '',vid='m',format_out="m_cld_%Y_%m_%d")[0]
+        predict_summ_n_sm = calc_predict_summ_n_sm(next_month_str)
+        rez_spis.append({'План н-смен': f'{predict_summ_n_sm}',
+                         'Остаток н-смен': f'',
+                         'Недозагрузка н-смен': f'',})
+
+
+
+    def fnc_oform(tbl, *args):
+        t = CQT.TableContext(tbl)
+        t.tbl.setStyleSheet(CQT.MES_EDIT_CSS)
+        t.hide_if_not_dev(CFG,True)
+        for name_field in t.nf.keys():
+            if t.width(name_field) > 500:
+                t.set_width(name_field,500)
+
+        for row in t.rows():
+            pass
+
+    self.filter_check_box_dict_widget = {'etap':None}
+
+    #self.DICT_ALIASES_FIELDS_REPORT = DICT_ALIASES
+    return rez_spis, fnc_oform
+
+
+
 def backlog_workshop(self,selected_podr_code):
     rez_spis = []
 
     data_rc = self.DICT_RC[selected_podr_code]
+    еtap = data_rc['etaps_name']
     ref_rc = data_rc['Подразделение_Key']
     select_o = CMS.Employee_spread_select()
     select_o.ФизическиеЛица = {'Наименование':'ФИО'}
@@ -9232,7 +10227,24 @@ def backlog_workshop(self,selected_podr_code):
         naryads_mastered_dict[naryad.Номер_мк].append(naryad)
 
 
+    plan_data_rows = CSQ.custom_request_c(CFG_prj.db_kplan, f"""SELECT 
+    plan."Пномер" as kpl, 
+    plan."Дата_внесения_в_план_месяца" as date_in_plan, 
+    status_poz."Имя" as plan_state,
+    napravl_deyat.Имя as 'napravl_deyat',
+     знпр."№ERP" as 'n_erp',
+     знпр."№проекта" as 'n_proj'
+    from mk 
+    INNER JOIN plan 
+             ON plan."Пномер" = mk."НомКплан" 
+    INNER JOIN status_poz 
+             ON status_poz."Пномер" = plan."Статус" 
+    inner join  пл_оуп on пл_оуп."НомПл" = plan."Пномер"
+     inner join  знпр on знпр.s_num = пл_оуп."Пномер_ЗП"         
+    inner join  napravl_deyat on napravl_deyat."Пномер" = plan."Направление_деятельности"         
+             WHERE mk."Пномер" in ({CSQ.prepare_list_to_tuple(set_mk)})""",rez_dict=True,attach_dbs=CFG_prj.db_naryad)
 
+    plan_data_dict = F.deploy_dict_c(plan_data_rows,'kpl',True)
 
     list_res_o = CMS.ResSpecs(set_mk)
 
@@ -9255,18 +10267,26 @@ def backlog_workshop(self,selected_podr_code):
         ):
 
             row = {
+                'kpl': plan_data_dict.get(mk.НомКплан,{"kpl":''})["kpl"],
+                'date_in_plan': plan_data_dict.get(mk.НомКплан,{"date_in_plan":''})["date_in_plan"],
+                'plan_state': plan_data_dict.get(mk.НомКплан,{"plan_state":''})["plan_state"],
+                'n_erp': plan_data_dict.get(mk.НомКплан,{"n_erp":''})["n_erp"],
+                'n_proj': plan_data_dict.get(mk.НомКплан,{"n_proj":''})["n_proj"],
                 'mk': mk.Пномер,
                 'Номенклатура': mk.Номенклатура,
-                'Направление': mk.Направление,
+                'Направление': plan_data_dict.get(mk.НомКплан,{"napravl_deyat":''})["napravl_deyat"],
                 'count': mk.Количество,
                 'Дата': f'20{mk.Дата}',
                    'vid_rab': vid_rab,
+
                    'trdz_base': round(trdz_base,1),
                    'trdz_mastered': round(trdz_mastered,1),
                    'trdz_finished': round(trdz_finished,1),
+                   'trdz_remains': round((trdz_base-trdz_finished)/480,1),
                    'mass_base': round(trdz_base * koef),
                    'mass_mastered': round(trdz_mastered * koef),
                    'mass_finished': round(trdz_finished * koef),
+                   'mass_remains': round((trdz_base-trdz_finished) * koef),
                    }
 
             rez_spis.append(row)
@@ -9288,22 +10308,30 @@ def backlog_workshop(self,selected_podr_code):
                 if fl_finished:
                     dict_trdz_base[vid_rab]['finished'] += trdz
         DICT_ALIASES = {
+            'kpl': 'КПЛ',
+            'date_in_plan': 'Дата появления в плане',
+            'plan_state': 'Статус в плане',
+            'n_erp': 'ЗП',
+            'n_proj': 'Проект',
         "mk": "№ МК",
         "Номенклатура": "Номенклатура",
         "Направление": "Направление",
         "Дата": "Дата",
         "count": "Кол-во",
         "vid_rab": "Вид работ",
-        "trdz_base": "Заложено, мин.",
-        "trdz_mastered": "Освоено, мин.",
-        "trdz_finished": "Завершено, мин.",
-        "mass_base": "Заложено,кг.",
-        "mass_mastered": "Освоено,кг.",
-        "mass_finished": "Завершено,кг.",
+
+        "trdz_base": "Заложено,\nмин.",
+        "trdz_mastered": "Освоено,\nмин.",
+        "trdz_finished": "Завершено,\nмин.",
+        "trdz_remains": "Остаток,\nн-смен.",
+        "mass_base": "Заложено,\nкг.",
+        "mass_mastered": "Освоено,\nкг.",
+        "mass_finished": "Завершено,\nкг.",
+        "mass_remains": "Остаток,\nкг.",
         }
         for vid_rab, info_time in dict_trdz_base.items():
-
-            add_row(res_o.mk,vid_rab,info_time['base'],info_time['mastered'],info_time['finished'])
+            if self.DICT_VID_RABOT.get(vid_rab,{'этап':''})['этап'] == еtap:
+                add_row(res_o.mk,vid_rab,info_time['base'],info_time['mastered'],info_time['finished'])
 
     def fnc_oform(tbl, *args):
         t = CQT.TableContext(tbl)
@@ -9316,6 +10344,7 @@ def backlog_workshop(self,selected_podr_code):
         for row in t.rows():
             pass
 
+    self.filter_check_box_dict_widget = {'vid_rab':None}
 
     self.DICT_ALIASES_FIELDS_REPORT = DICT_ALIASES
     return rez_spis, fnc_oform
