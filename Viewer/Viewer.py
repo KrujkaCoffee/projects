@@ -9,6 +9,7 @@ CQT.convert_UI_into_PY_c()
 from mydesign import Ui_MainWindow  # импорт нашего сгенерированного файла
 import config
 import sys
+from typing import Callable
 import project_cust_38.Cust_Functions as F
 import project_cust_38.Cust_mes as CMS
 import project_cust_38.Cust_SQLite as CSQ
@@ -27,6 +28,8 @@ from project_cust_38.Cust_dict_packs import (Packs as DPACKS,
                                              DictForNaryad as _DictForNaryad,
                                              DictForMarshrutCard as _DictForMarshrutCard,
                                              DictForResource as _DictForResource)
+from project_cust_38.user_cache import UserCache as CUserCache
+import project_cust_38.Cust_emoji as CEMOJ
 cfg = config.Config(r'Config\CFG.cfg')  # файл конфига, находится в папке конфиг
 import json as JS
 F.test_path()
@@ -131,12 +134,168 @@ class SimpClsReports(F._SimpMeta):
     Группа: OTCH.GroupReport
     Примечание: str
 
-    _DICT_ALIASES = {
+    DICT_ALIASES = {
         "_name" : "_name",
         "Название" : "Название",
         "Группа" : "Группа",
         "Примечание" : "Примечание",
         }
+class CacheReportInitMngr(CUserCache):
+    def __init__(self):
+        super().__init__()
+        self.lbl_selected_type = None
+
+    def set_new_data(self, report_name, data):
+        if report_name is None:
+            return
+        if not isinstance(self.lbl_selected_type, dict):
+            self.lbl_selected_type = dict()
+        self.lbl_selected_type[report_name] = data
+
+    def get_data(self, report_name):
+        if report_name is None:
+            return None
+        if not isinstance(self.lbl_selected_type, dict):
+            return None
+        return self.lbl_selected_type.get(report_name, None)
+
+class ReportInitMngr():
+    def __init__(self):
+        self.app_self: mywindow = USRCNF.Config.window_manager.active.window
+        self.btn = self.app_self.ui.btn_select_type
+        self.lbl = self.app_self.ui.lbl_selected_type
+        self.fnc_btn = None
+        self.selected_report_name:str|None = None
+        self.selected_uuid:str|None = None
+        self.func_oform_tbl:Callable = self._fnc_oform_types_nomen
+        self.dataset = []
+        self.cache = CacheReportInitMngr()
+
+    def clear_data(self):
+        self.dataset = []
+        self.selected_uuid = None
+        self.lbl.setText('')
+
+    def set_data(self,text:str,uuid:str):
+        self.lbl.setText(text)
+        self.selected_uuid = uuid
+        self.cache.load()
+        self.cache.set_new_data(self.selected_report_name,uuid)
+        self.cache.save()
+
+
+    def load_type_nomen(self):
+        def sort_tree(items: list[dict]) -> list[dict]:
+            """
+            Рекурсивно переупорядочивает плоский список словарей так,
+            чтобы он читался как дерево (без добавления новых полей).
+
+            Правила:
+              1. Первым идёт элемент, чей 'Родитель_ref' отсутствует среди 'ref' (корень).
+              2. Сразу за узлом идут его потомки.
+              3. Среди потомков сначала идут 'ЭтоГруппа' == True, затем остальные
+                 (в исходном относительном порядке).
+              4. Каждый потомок раскрывается аналогично.
+            """
+            refs = {it['_ref'] for it in items}
+
+            children: dict[str, list[dict]] = {}
+            roots: list[dict] = []
+            for it in items:
+                parent = it['_Родитель_ref']
+                if parent in refs:
+                    children.setdefault(parent, []).append(it)
+                else:
+                    roots.append(it)
+
+            def order(lst: list[dict]) -> list[dict]:
+                # группы вперёд, стабильно
+                return sorted(lst, key=lambda x: not x.get('_ЭтоГруппа'))
+
+            result: list[dict] = []
+
+            def walk(node: dict) -> None:
+                result.append(node)
+                for child in order(children.get(node['_ref'], [])):
+                    walk(child)
+
+            for root in order(roots):
+                walk(root)
+
+            return result
+
+        wet_req_text = f"""
+            ВЫБРАТЬ
+            ПРЕДСТАВЛЕНИЕ(УНИКАЛЬНЫЙИДЕНТИФИКАТОР(ВидыНоменклатуры.ССЫЛКА)) _ref,
+            ВидыНоменклатуры.ПометкаУдаления КАК _ПометкаУдаления,
+            "" КАК X,
+            ПРЕДСТАВЛЕНИЕ(УНИКАЛЬНЫЙИДЕНТИФИКАТОР(ВидыНоменклатуры.Родитель.ССЫЛКА)) _Родитель_ref, 
+            ВидыНоменклатуры.ЭтоГруппа КАК _ЭтоГруппа,
+            ВидыНоменклатуры.Наименование КАК Наименование,
+            ВидыНоменклатуры.Описание КАК Описание
+        ИЗ
+            Справочник.ВидыНоменклатуры КАК ВидыНоменклатуры
+        ГДЕ
+            ВидыНоменклатуры.Родитель В ИЕРАРХИИ
+                    (ВЫБРАТЬ ПЕРВЫЕ 1
+                        ВидыНоменклатуры.Ссылка КАК Ссылка
+                    ИЗ
+                        Справочник.ВидыНоменклатуры КАК ВидыНоменклатуры
+                    ГДЕ
+                        ВидыНоменклатуры.Ссылка = &ИВид
+                        И ВидыНоменклатуры.ЭтоГруппа = ИСТИНА)
+"""
+        refs = APIERP.Refs_wet(wet_req_text)
+        ref_res = APIERP.Ref_wet('ИВид', 'Справочники.ВидыНоменклатуры', '12ce209b-a327-11e9-80e4-4ccc6a67082d')
+        refs.add_ref(ref_res)
+
+        key, data_rez = APIERP.get_wet_request(wet_req_text, refs=refs)
+
+        if key != 200:
+            print(f'find_erp_res Ошибка получения данных код ({key}) из ERP')
+        if not data_rez['data']:
+            return
+
+        data = data_rez['data']
+
+        for it in data:
+            emo_gr = '       '
+            if it['_ЭтоГруппа']:
+                emo_gr = CEMOJ.ДокументыДанные.folder.symbol
+            it['Наименование'] = f'{emo_gr} {it["Наименование"]}'
+
+            emo_del = ''
+            if it['_ПометкаУдаления']:
+                emo_del = CEMOJ.СтатусыПроизводства.error.symbol
+            it['X'] = emo_del
+
+        self.dataset = sort_tree(data)
+
+    def _fnc_oform_types_nomen(self,tbl: CQT.QtWidgets.QTableWidget, *args):
+        t = CQT.TableContext(tbl)
+        t.hide_if_not_dev(USRCNF)
+        self.cache.load()
+        uuid = self.cache.get_data(self.selected_report_name)
+        if uuid:
+            row = t.find_row({'_ref': uuid},True)
+            if row is not None:
+                t.set_selected_cell(row, 'Наименование')
+
+    def _fnc_oform_filtr(self,tbl: CQT.QtWidgets.QTableWidget, tblf: CQT.QtWidgets.QTableWidget,*args):
+        filter = '7a4592c1-3cf2-11ea-80ea-4ccc6a67082d|adf869d1-572c-11ec-8463-00d861dd2b4a|52106bb5-4cf3-11ec-8463-00d861dd2b4a|52efd6c0-dfa7-11e9-80e6-4ccc6a67082d|b2c08c57-a327-11e9-80e4-4ccc6a67082d|3aa175bf-6e9a-11ea-8432-00d861c603dc|cd359ade-e133-11e9-80e7-4ccc6a67082d|fb9ab8da-5335-11ec-8463-00d861dd2b4a|ca4891a8-3cf2-11ea-80ea-4ccc6a67082d|d9609084-3cf2-11ea-80ea-4ccc6a67082d|2f1e3872-4e8c-11ec-8463-00d861dd2b4a|1b54f37c-74be-11ea-8432-00d861c603dc|e4a0fb63-b0cd-11ec-8466-00d861dd2b4a|49f78c41-3dd0-11ea-80ea-4ccc6a67082d|65a207a0-7020-11ea-8432-00d861c603dc'
+        t = CQT.TableContext(tblf)
+        row = t.get_row(0)
+        row.set_value('_ref',filter)
+        CQT.apply_filtr_c(self.app_self,tblf,tbl)
+
+    def show_tbl(self, *args):
+
+
+
+        rez = CQT.msgboxg_get_table(self.app_self, 'Выбор номенклатуры', self.dataset, styleSheet=CQT.ERP_CSS,
+                                    selection_from_tbl=True, selectRows=True, ExtendedSelection=False,
+                                    func_oform_tbl=self.func_oform_tbl,func_oform_filtr=self._fnc_oform_filtr)
+        return rez
 
 class mywindow(QtWidgets.QMainWindow):
     def __init__(self):
@@ -156,6 +315,7 @@ class mywindow(QtWidgets.QMainWindow):
         DTCLS.load_data_main()
         CQT.connect_to_resize(self, CMS.tmp_dir())
         CMS.add_action_config_save_tbl_filtrs(self, self.ui)
+        DTCLS.report_init_mngr = ReportInitMngr()
         OTCH.vibor_sort_c_report_c(self)
         CQT.load_icons(self, 24)
 
@@ -205,6 +365,7 @@ class mywindow(QtWidgets.QMainWindow):
         self.ui.bnt_glsv_add_rule.clicked.connect(lambda: RPTP.bnt_glsv_add_rule(self))
         self.ui.btn_select_dates.clicked.connect(lambda : OTCH.btn_select_dates(self))
         self.ui.btn_select_report.clicked.connect(self.select_report)
+        self.ui.btn_select_type.clicked.connect(self.btn_select_type_report)
         # ==================lines
 
         # ==================TABLES
@@ -236,8 +397,6 @@ class mywindow(QtWidgets.QMainWindow):
 
         # ================CALENDAR===================================
         self.ui.calendarWidget.clicked.connect(lambda : OTCH.calendar_click(self))
-        self.ui.le_start_of_period.editingFinished.connect(lambda: OTCH.refresh_labor_costs_departments(self))
-        self.ui.le_end_of_period.editingFinished.connect(lambda: OTCH.refresh_labor_costs_departments(self))
 
         # ++++++++++++++++++++++++++++++++++++++++++++
 
@@ -277,6 +436,8 @@ class mywindow(QtWidgets.QMainWindow):
         self.DICT_ALIASES_FIELDS_REPORT:dict|None = None
         self.autotype_report_table:bool = False
         self.fnc_oform_after_filter:object|None = None
+        self.filter_check_box_dict_widget:dict|None = None
+        self.filter_combo_dict_widget:dict|None = None
         # =======loads
         self.Data = Data
         self.ui.rbut_start_of_per.setChecked(True)
@@ -498,6 +659,13 @@ class mywindow(QtWidgets.QMainWindow):
                             report.Примечание)
         lbl_report.set_user_data(report.Название, 'clear_text')
         OTCH.vibor_sort_c_report_c(self)
+
+    @CQT.onerror
+    def btn_select_type_report(self,*args):
+        mngr_o = DTCLS.report_init_mngr
+        if mngr_o.fnc_btn is not None:
+            mngr_o.fnc_btn()
+
 
     @CQT.onerror
     def select_report(self,*args):

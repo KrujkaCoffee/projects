@@ -12,7 +12,7 @@ from project_cust_38 import Cust_orm as CORM
 
 from typing import  TYPE_CHECKING
 if TYPE_CHECKING:
-    from Viewer import mywindow
+    from Viewer import mywindow, ReportInitMngr
     from project_cust_38.competence_matrix import Competencies
     from project_cust_38.Cust_mes import Emploee_usr
     from reports_of_personal import Rules
@@ -65,6 +65,7 @@ class data_arm_oper(SingletonMeta):
     current_row_jurnal:dict = None
     current_jur_obj:Jurnal_nar = None
 
+
 class ReferenceStore():
     DICT_Подразделения_by_ref: dict[str, orm_Подразделения] | None = None
     DICT_ФизическиеЛица_by_ref: dict[str, orm_ФизическиеЛица] | None = None
@@ -84,6 +85,8 @@ class data_app(SingletonMeta):
 
     module_arm_oper: data_arm_oper | None = data_arm_oper
     ReferenceStore: ReferenceStore = ReferenceStore()
+    report_init_mngr:ReportInitMngr|None = None
+
 
     @classmethod
     def load_data_main(cls):
