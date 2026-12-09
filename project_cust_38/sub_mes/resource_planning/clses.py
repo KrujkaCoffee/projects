@@ -1822,14 +1822,25 @@ class CustAttrs():
     def for_ui(self):
         data_cust_attr: dict[str, _Attribute] = F.get_all_attrs(self, attr_type=_Attribute)
         DTSUB.custom_types.refresh_mes_types()
-        return [{'_name': k, 'ca_alias': v.info.alias,
-                 'ca_type': DTSUB.custom_types.get_mainType_o_by_type(v.info.type).name if
-                 isinstance(DTSUB.custom_types.get_mainType_o_by_type(v.info.type), MainTypes) else 'err',
-                 'ca_del': '', 'ca_edit': '', 'ca_description': v.info.description} for k, v in data_cust_attr.items()]
+        return [
+            {
+                '_name': k,
+                'ca_alias': v.info.alias,
+                'ca_master': 'Да' if getattr(v.info, 'master_attr', False) else '',
+                'ca_type': DTSUB.custom_types.get_mainType_o_by_type(v.info.type).name
+                    if isinstance(DTSUB.custom_types.get_mainType_o_by_type(v.info.type), MainTypes)
+                    else 'err',
+                'ca_del': '',
+                'ca_edit': '',
+                'ca_description': v.info.description
+            }
+            for k, v in data_cust_attr.items()
+        ]
 
     @classmethod
     def aliases(cls):
         return {'ca_alias': 'Имя',
+                'cat_master': 'Мастер',
                 'ca_type': 'Тип',
                 'ca_del': '    ',
                 'ca_edit': '    ',
