@@ -5477,11 +5477,20 @@ def set_color_text_of_object_c(obj, r=240, g=240, b=240):
 
 def statusbar_text(self, text = '', font_size = 20, otstup = 8, text_color = 'black', bold = True,text_align="right",timer:int|None=None):
     bar:QtWidgets.QStatusBar = self.statusBar()
+    if text_color is None:
+        bar.ensurePolished()
+        background = bar.palette().color(bar.backgroundRole())
+        if background.alpha() == 0:
+            background = get_mainwindow_background_color(self)
+        r, g, b, _ = background.getRgb()
+        luminance = 0.299 * r + 0.587 * g + 0.114 * b
+        text_color = 'white' if luminance < 128 else 'black'
     font_tip = 'normal'
     if bold:
         font_tip = 'bold'
-    bar.setStyleSheet(
-        f"QStatusBar {{padding: {otstup}px;color: {text_color};font-weight: {font_tip};text-align: {text_align};}}")
+    style = f"QStatusBar {{padding: {otstup}px;color: {text_color};font-weight: {font_tip};text-align: {text_align};}}"
+    if bar.styleSheet() != style:
+        bar.setStyleSheet(style)
     if timer:
         bar.showMessage(text,msecs=timer)
     else:
@@ -8998,32 +9007,28 @@ def get_hover_row_col(self, tbl: QtWidgets.QTableWidget, event):
 
 
 
-def summ_selct_tbl(self,tbl):
-    summ= 0
-    sch = 1
-    self.glob_kpl_summ_selct_tbl = f'                                         '
-    try:
-        #tbl = self.ui.tbl_kal_pl
-        #col = tbl.currentColumn()
-        #row = tbl.currentRow()
-        summ = 0
-        sch = 0
-        for ix in tbl.selectedIndexes():
-            #if col == ix.column():
-            try:
-                if F.is_numeric(ix.data()):
-                    summ+=F.valm(ix.data())
-                    sch+=1
-            except:
-                pass
-        self.glob_kpl_summ_selct_tbl = f'                                         Сумма: {round(summ,3)},  Среднее: {round(summ/sch,3)}'
-    except:
-        pass
-    try:
-        self.glob_kpl_summ_selct_tbl = f'                                         Сумма: {round(summ,3)},  Среднее: {round(summ / sch,3)}'
-    except:
-        pass
-    statusbar_text(self,self.glob_kpl_summ_selct_tbl)
+def summ_selct_tbl(self,tbl, *, show_row_count=False, text_color='black'):
+    summ = 0
+    sch = 0
+    rows = set() if show_row_count else None
+    for ix in tbl.selectedIndexes():
+        if rows is not None:
+            rows.add(ix.row())
+        try:
+            value = ix.data()
+            if F.is_numeric(value):
+                summ += F.valm(value)
+                sch += 1
+        except Exception:
+            pass
+
+    text = []
+    if rows:
+        text.append(f'Строк: {len(rows)}')
+    if sch:
+        text.append(f'Сумма: {round(summ,3)},  Среднее: {round(summ / sch,3)}')
+    self.glob_kpl_summ_selct_tbl = '                                         ' + '    '.join(text)
+    statusbar_text(self,self.glob_kpl_summ_selct_tbl,text_color=text_color)
 
 
 def onerror(funcd: typing.Callable = None, *, response_after_error: typing.Any = None): # 19.06.2026

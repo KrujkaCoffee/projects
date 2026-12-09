@@ -1937,7 +1937,7 @@ class _BaseEntity:
         if not changes:
             return ()
 
-        if any(change.name == 'master_attr' for change in changes):
+        if any(change.name == 'master_attr' and change.after for change in changes):
             self.cust_attrs.value.ensure_master_available()
 
         children = list(dimensions.get_by_shablon(self.id.value))
