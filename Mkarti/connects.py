@@ -32,7 +32,8 @@ def actions(self: mywindow):
     ui.test_action_1.triggered.connect(self.test_action_1)
     ui.action_XML.triggered.connect(self.viborXML)
     # ui.action_JSON_p_fabr.triggered.connect(self.export_json)
-    ui.action_generate_res_erp.triggered.connect(self.export_json_kotl)
+    ui.action_generate_res_erp_for_mk.triggered.connect(self.export_json_kotl)
+    ui.action_rs_by_wooden_boxes.triggered.connect(self.rs_by_wooden_boxes)
     ui.action_opn_dir_mk.triggered.connect(self.open_zayavk)
     # ui.action_res_ERP.triggered.connect(lambda _, x=self: EXPD.export_res_erp(x))  # это файлами эксель когда выгружали с самого начала,для загрузки ресурсной. Не используется
     ui.action4_px.triggered.connect(lambda: self.sl_mash_change(4))

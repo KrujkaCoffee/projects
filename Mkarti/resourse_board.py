@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 import project_cust_38.Cust_resource_creator as CRES
 from project_cust_38.Cust_mes import TkpSchema
 from project_cust_38.Cust_emoji import EmojiMain as CEmoji
+
 if TYPE_CHECKING:
     from MKart import mywindow
 
@@ -1303,34 +1304,58 @@ class mywindow_res(QtWidgets.QDialog):  # диалоговое окно
                     return True
                 return data['data']
 
-            new_name = self.ui3.tbl_options_for_erp.item(0 ,1).text().replace('"', '\""') #12.08.25
-            self.ui3.tbl_options_for_erp.item(1, 1).setText('')
+            def check_exist(tmp_name:str) -> tuple[bool, CRES.SimpClsCheckNomen_s|None]:
+                #tmp_name = "Линзовый компенсатор ЛК.2008044.32"
+
+                try:
+                    data_info = CRES.ResourceSpecification.is_exist_by_name(tmp_name)
+                except Exception as e:
+                    CQT.msgbox(f'Ошибка {e}')
+                    return False, None
 
 
-            is_block_state, data_list_found_res = check_is_block_state_res(new_name)
-            if is_block_state:
-                self.ui3.tbl_options_for_erp.item(*coord('Наименование ресурсной', 'Создать')).setText("")
+
+                if data_info:
+                    result_check_nomen_o =  CRES.SimpClsCheckNomen_s()
+                    result_check_nomen_o.add_elems([CRES.SimpClsCheckNomen._from_dict(_) for _ in data_info if not CRES.SimpClsCheckNomen._from_dict(_).ПометкаУдаления])
+
+                    return True, result_check_nomen_o
+
+                return True, None
+
+            def fnc_oform(tbl: CQT.QTableWidget):
+                t = CQT.TableContext(tbl)
+                t.hide_if_not_dev(USRCNF, True)
+
+
+
+            tbl_options = self.ui3.tbl_options_for_erp
+
+            new_name = tbl_options.item(0 ,1).text().replace('"', '\""') #12.08.25
+            tbl_options.item(*coord('Код ресурсной', 'Значение')).setText('')
+            tbl_options.item(*coord('Наименование ресурсной', 'Создать')).setText("")
+
+            succ, result_check_nomen_o = check_exist(new_name)
+            if not succ:
                 return
-
-            is_used_in_ZP = check_is_used_in_ZP(new_name)
-            if is_used_in_ZP:
-                CQT.msgboxg_get_table_ok_inf(self, 'Ресурсная с таким именем уже используется в ЗП',
-                                             is_used_in_ZP, show_filtr=False)
+            if result_check_nomen_o is None or not result_check_nomen_o.elems:
+                CQT.msgbox(f"{CEmoji.СтатусыПроизводства.success.symbol} Дубликаты не найдены")
+                tbl_options.item(*coord('Наименование ресурсной', 'Создать')).setText("Свободно")
                 return
+            if result_check_nomen_o.is_blocking_status:
+                result_check_nomen_o.connect_manager_o.dialog_tbl(self,'имеет статус `Действует`',fnc_oform,disable_btn1=True,btn0_name='ОК')
+                return
+            if result_check_nomen_o.is_use_in_zp:
+                result_check_nomen_o.connect_manager_o.dialog_tbl(self,'уже используется в ЗП',fnc_oform,disable_btn1=True,btn0_name='ОК')
+                return
+            rez = result_check_nomen_o.connect_manager_o.dialog_tbl(self, 'Выбрать РС для перезаписи', fnc_oform,
+                                                              )
+            if not rez:
+                return
+            rs_row = result_check_nomen_o.get_by_uid(rez[result_check_nomen_o.uid_name])
+            tbl_options.item(*coord('Код ресурсной', 'Значение')).setText(rs_row.Код)
+            tbl_options.item(*coord('Наименование ресурсной', 'Создать')).setText(f"Перезаполнить")
 
-            if len(data_list_found_res['data']):
-                if len(data_list_found_res['data']) > 1:
-                    self.ui3.tbl_options_for_erp.item(*coord('Наименование ресурсной', 'Создать')).setText(
-                        'Создать новую')
-                else:
-                    res_code = data_list_found_res['data'][0]['Код']
-                    if CQT.msgboxgYN(f"Ресурсная\n{res_code}\n{new_name}\nуже существует",'Создать новую',"Перезаполнить"):
-                        self.ui3.tbl_options_for_erp.item(*coord('Наименование ресурсной','Создать')).setText('Создать новую')
-                    else:
-                        self.ui3.tbl_options_for_erp.item(*coord('Наименование ресурсной','Создать')).setText(f"Перезаполнить")
-                        self.ui3.tbl_options_for_erp.item(1, 1).setText(res_code)
-            else:
-                self.ui3.tbl_options_for_erp.item(*coord('Наименование ресурсной','Создать')).setText("Свободно")
 
 
         @CQT.onerror
@@ -1465,7 +1490,7 @@ class mywindow_res(QtWidgets.QDialog):  # диалоговое окно
     def send_to_ERP(self, *args):
         def check():
             tbl = self.ui3.tbl_options_for_erp
-            if tbl.item(0 ,3).text() == "":
+            if tbl.item(0 ,3).text().strip() == "":#*coord('Наименование ресурсной','Создать')
                 CQT.blink_obj_c(self,2,tbl.cellWidget(0,2),f'Не проверено наличие ресурсной')
                 return False
             if tbl.item(4 ,1).text() == "":
@@ -1495,41 +1520,6 @@ class mywindow_res(QtWidgets.QDialog):  # диалоговое окно
                 return False
 
             return True
-
-        def generate(code_old_res=None):
-
-            hat = {_['Параметр']: _['Значение'] for _ in
-                   CQT.list_from_wtabl_c(self.ui3.tbl_options_for_erp, rez_dict=True)}
-            hat['РежимЗамены'] = self.ui3.tbl_options_for_erp.item(0 ,3).text()
-            hat['ТекущийПользователь'] = F.user_full_namre()
-            hat['НачалоДействия'] = F.datetostr(F.strtodate(hat['НачалоДействия ресурсной']),"%d.%m.%Y")
-            hat['КонецДействия'] = F.datetostr(F.strtodate(hat['КонецДействия ресурсной']), "%d.%m.%Y")
-            hat['Сохранять'] = True
-            hat['ИмяБазы'] = USRCNF.Config.user_config.ERP_base_name['Значение']
-            hat['КластерСерверов'] = self.myparent.Data_plan.DICT_BASES_ERP[hat['ИмяБазы']]['КластерСерверов']
-            hat['Описание'] = ''
-            hat['ПодразделениеДиспетчер'] = "Планово-диспетчерский отдел Производства (Пауэрз)"
-            if self.res_obj.primech:
-                hat['Описание'] = self.res_obj.primech
-            if code_old_res:
-                hat['Код'] = code_old_res
-
-            data, err = self.res_obj.generate_list_res_for_erp(DICT_PROF_CODE=self.myparent.DICT_PROF_CODE,
-                                                          DICT_NOMEN= self.myparent.DICT_NOMEN,
-                                                          DICT_OP=self.myparent.DICT_OP,
-                                                          DICT_RC = self.myparent.DICT_RC)
-
-            if err:
-                err.insert(0,['Ошибки'])
-                if not CQT.msgboxg_get_table(self,'Ошибки компоновки',err,
-                                             'Продолжить выгрузку','Прервать',
-                                             show_filtr=False,use_first_row_as_header=True,print_hat=True,yesNoMode=True):
-                    return
-
-            if data == None:
-                return
-            a = [[_['Этап'], _['Данные']['Трудозатраты']] for _ in data]
-            return {'hat': hat, 'data': data}
 
         def generate_obj(code_old_res=None):
             pref_hat = {_['Параметр']: _['Значение'] for _ in
@@ -1657,10 +1647,10 @@ class mywindow_res(QtWidgets.QDialog):  # диалоговое окно
         if not wo_erp:
             if mode != "":
                 if mode == 'Создать новую':
-                    if not delete_res(self.ui3.tbl_options_for_erp.item(0 ,1).text()):
+                    if not delete_res(self.ui3.tbl_options_for_erp.item(0 ,1).text()):#*coord('Наименование ресурсной', 'Значение')
                         return
                 elif mode == 'Перезаполнить':
-                    code_old_res = self.ui3.tbl_options_for_erp.item(1 ,1).text()
+                    code_old_res = self.ui3.tbl_options_for_erp.item(1 ,1).text()#*coord('Код ресурсной', 'Значение')
                     if not clear_res(code_old_res):
                         return
             data_answ = data_to_ERP.send()

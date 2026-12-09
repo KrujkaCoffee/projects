@@ -1415,7 +1415,7 @@ def btn_pl_ok_add_poz_click(self, *args):
                     VALUES (?,?,?,?,?) RETURNING "Пномер";""",
                                 list_of_lists_c=[F.now("%Y-%m-%d"), list_add['plan.Позиция'],
                                                 list_add['plan.Направление_деятельности'],
-                                                int(list_add['plan.Статус'] or 0), self.place.poki],
+                                                int(list_add['plan.Статус'] or 1), self.place.poki],
                                             one=True,one_column=True,hat_c=False)
 
         list_podr = [_ for _ in CSQ.get_list_of_tables_c(self.db_kplan) if _.startswith('пл_')]
@@ -6377,10 +6377,33 @@ def plan_day_edit_set_weekend(self: mywindow, *args):
         return
     weekends = CMS.Plan_custom_weekends(g_handler.poz_gant.poz_id)
 
+    def func_oform_tbl(tbl:CQT.QtWidgets.QTableWidget):
+        def fnc_toggle(val:bool,row:CQT.TableRow,name_field:str,addit_data,*args):
+            row.set_value(name_field,str(F.valm(val)))
+
+        t = CQT.TableContext(tbl)
+        for row in t.rows():
+            val_bool = F.boolm(row.value(''))
+            row.add_check_box('',val_bool,fnc_toggle)
+    def func_validate(t:CQT.TableContext):
+        rez = []
+        for row in t.rows():
+            val = F.valm(row.value(''))
+            if val:
+                rez.append(row.to_dict())
+        return rez
+
+
+
     if 'shift' in CQT.get_key_modifiers(self):
 
         list_days_oform = weekends.get_list_weekends()
-        list_del = CQT.msgboxg_get_table(self,'Дни к удалению',list_days_oform,'Удалить','Отмена',ExtendedSelection=True,sortingEnabled=True)
+        list_dict_days = [{'Не рабочие дни':_ } for _ in list_days_oform[1:]]
+        list_dict_days = F.insert_key_to_dicts(list_dict_days,0,'',"0")
+        list_del = CQT.msgboxg_get_table(self,'Дни к удалению',list_dict_days,'Удалить',
+                                         'Отмена',ExtendedSelection=True,sortingEnabled=True,
+                                         func_oform_tbl=func_oform_tbl,
+                                         func_validate_t=func_validate)
         if not list_del:
             return
         weekends.del_days({F.strtodate(_['Не рабочие дни'],"%Y-%m-%d" ) for _ in list_del})
@@ -6388,13 +6411,19 @@ def plan_day_edit_set_weekend(self: mywindow, *args):
 
     else:
         list_cld_days_selected = g_handler.get_list_cld_days_selected()
-        list_days_oform = [{'Дата':f'{F.get_day_name(_.day_week)} - {F.datetostr(_.dt_datetime,"%d.%m.%Y")}'}
+
+        list_days_oform = [{'Дата':f'{F.datetostr(_.dt_datetime,"%d.%m.%Y")}',
+                            'День':f'{F.get_day_name(_.day_week)}',
+                            }
                            for _ in list_cld_days_selected]
 
-        ans = CQT.msgboxg_get_table(self,'Дни к добавлению',list_days_oform,'Продолжить',yesNoMode=True)
+        list_dict_days = F.insert_key_to_dicts(list_days_oform, 0, '', "0")
+        ans = CQT.msgboxg_get_table(self,'Дни к добавлению',list_dict_days,'Продолжить',
+                                    func_oform_tbl=func_oform_tbl,
+                                         func_validate_t=func_validate)
         if not ans:
             return
-        weekends.add_days(set([_.dt_datetime for _ in list_cld_days_selected]))
+        weekends.add_days(set([F.strtodate(_['Дата'],"%d.%m.%Y") for _ in ans]))
     update_local_graf(update=True,)
     #CQT.msgbox(f'Успешно. Теперь нужно пересчитать гант')
 
