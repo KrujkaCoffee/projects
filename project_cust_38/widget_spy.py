@@ -218,12 +218,19 @@ class PyQtEventHook(QObject):
             app_name = self.app_name
             user = self.user
             try:
-                CSQ.custom_request_c(
-                    CFG.Config.project.db_files,
-                    '''
+                query = CSQ.SqlQuery(
+                    sqlite='''
                         INSERT INTO WidgetEvents(widget_type, widget_name, action, extra_data, profession, department, app, user)
                             VALUES(?, ?, ?, ?, ?, ?, ?, ?)
                             ''',
+                    postgres='''
+                        INSERT INTO widget_events(widget_type, widget_name, action, extra_data, profession, department, app, username)
+                            VALUES(%s, %s, %s, %s, %s, %s, %s, %s)''',
+                    canBranch=True
+                )
+                resp = CSQ.custom_request_c(
+                    CFG.Config.project.db_files,
+                    query,
                     list_of_lists_c=[[
                         data['widget_name'],
                         data['object_name'],
@@ -252,8 +259,8 @@ def install_pyqt_event_hook(app: QtWidgets.QApplication, root_widget=None):
     таблиц, чекбоксов, комбобоксов, QLineEdit и QTextEdit.
     Для виджетов ищет внутри root_widget (если None — по всем topLevelWidgets).
     """
-    if CFG.Config.user_config.is_developer:
-        return
+    # if CFG.Config.user_config.is_developer:
+    #     return
     hook = PyQtEventHook(app)
     app.aboutToQuit.connect(hook.close)
     app.installEventFilter(hook)

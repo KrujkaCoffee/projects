@@ -1209,40 +1209,11 @@ def if_db_lock(funcd):
     return wrapper
 
 
-def questions_for_mask(list: list) -> str:
-    list_q = ['?' for _ in list]
+def questions_for_mask(list: list, postgres: bool = False) -> str:
+    mark = '%s' if postgres else '?'
+    list_q = [mark for _ in list]
     return ','.join(list_q)
 
 
 if __name__ == '__main__':
     quit()
-    text = """PRAGMA foreign_keys = off;
-BEGIN TRANSACTION;
-
-CREATE TABLE пл_рскр (НомПл INTEGER UNIQUE REFERENCES "plan" (Пномер) PRIMARY KEY, Нчас_рскр REAL DEFAULT "(0)", Фчас_рскр REAL DEFAULT "(0)", ПДата_нач_рскр TEXT DEFAULT "", ПДата_зав_рскр TEXT DEFAULT "", ФДата_нач_рскр TEXT DEFAULT "", ФДата_зав_рскр TEXT DEFAULT "", Примечание_рскр TEXT DEFAULT "", Дата_обесп_рскр TEXT DEFAULT "");
-CREATE TABLE пл_оснтк (НомПл INTEGER UNIQUE REFERENCES "plan" (Пномер) PRIMARY KEY, Нчас_оснтк REAL DEFAULT "(0)", Фчас_оснтк REAL DEFAULT "(0)", ПДата_нач_оснтк TEXT DEFAULT "", ПДата_зав_оснтк TEXT DEFAULT "", ФДата_нач_оснтк TEXT DEFAULT "", ФДата_зав_оснтк TEXT DEFAULT "", Примечание_оснтк TEXT DEFAULT "", Дата_обесп_оснтк TEXT DEFAULT "");
-CREATE TABLE пл_швк (НомПл INTEGER UNIQUE REFERENCES "plan" (Пномер) PRIMARY KEY, Нчас_швк REAL DEFAULT "(0)", Фчас_швк REAL DEFAULT "(0)", ПДата_нач_швк TEXT DEFAULT "", ПДата_зав_швк TEXT DEFAULT "", ФДата_нач_швк TEXT DEFAULT "", ФДата_зав_швк TEXT DEFAULT "", Примечание_швк TEXT DEFAULT "", Дата_обесп_швк TEXT DEFAULT "");
-CREATE TABLE пл_сбтк (НомПл INTEGER UNIQUE REFERENCES "plan" (Пномер) PRIMARY KEY, Нчас_сбтк REAL DEFAULT "(0)", Фчас_сбтк REAL DEFAULT "(0)", ПДата_нач_сбтк TEXT DEFAULT "", ПДата_зав_сбтк TEXT DEFAULT "", ФДата_нач_сбтк TEXT DEFAULT "", ФДата_зав_сбтк TEXT DEFAULT "", Примечание_сбтк TEXT DEFAULT "", Дата_обесп_сбтк TEXT DEFAULT "");
-CREATE TABLE пл_сбмл (НомПл INTEGER UNIQUE REFERENCES "plan" (Пномер) PRIMARY KEY, Нчас_сбмл REAL DEFAULT "(0)", Фчас_сбмл REAL DEFAULT "(0)", ПДата_нач_сбмл TEXT DEFAULT "", ПДата_зав_сбмл TEXT DEFAULT "", ФДата_нач_сбмл TEXT DEFAULT "", ФДата_зав_сбмл TEXT DEFAULT "", Примечание_сбмл TEXT DEFAULT "", Дата_обесп_сбмл TEXT DEFAULT "");
-CREATE TABLE пл_нбвк (НомПл INTEGER UNIQUE REFERENCES "plan" (Пномер) PRIMARY KEY, Нчас_нбвк REAL DEFAULT "(0)", Фчас_нбвк REAL DEFAULT "(0)", ПДата_нач_нбвк TEXT DEFAULT "", ПДата_зав_нбвк TEXT DEFAULT "", ФДата_нач_нбвк TEXT DEFAULT "", ФДата_зав_нбвк TEXT DEFAULT "", Примечание_нбвк TEXT DEFAULT "", Дата_обесп_нбвк TEXT DEFAULT "");
-CREATE TABLE пл_свг (НомПл INTEGER UNIQUE REFERENCES "plan" (Пномер) PRIMARY KEY, Нчас_свг REAL DEFAULT "(0)", Фчас_свг REAL DEFAULT "(0)", ПДата_нач_свг TEXT DEFAULT "", ПДата_зав_свг TEXT DEFAULT "", ФДата_нач_свг TEXT DEFAULT "", ФДата_зав_свг TEXT DEFAULT "", Примечание_свг TEXT DEFAULT "", Дата_обесп_свг TEXT DEFAULT "");
-CREATE TABLE пл_сббси (НомПл INTEGER UNIQUE REFERENCES "plan" (Пномер) PRIMARY KEY, Нчас_сббси REAL DEFAULT "(0)", Фчас_сббси REAL DEFAULT "(0)", ПДата_нач_сббси TEXT DEFAULT "", ПДата_зав_сббси TEXT DEFAULT "", ФДата_нач_сббси TEXT DEFAULT "", ФДата_зав_сббси TEXT DEFAULT "", Примечание_сббси TEXT DEFAULT "", Дата_обесп_сббси TEXT DEFAULT "");
-CREATE TABLE пл_упквк (НомПл INTEGER UNIQUE REFERENCES "plan" (Пномер) PRIMARY KEY, Нчас_упквк REAL DEFAULT "(0)", Фчас_упквк REAL DEFAULT "(0)", ПДата_нач_упквк TEXT DEFAULT "", ПДата_зав_упквк TEXT DEFAULT "", ФДата_нач_упквк TEXT DEFAULT "", ФДата_зав_упквк TEXT DEFAULT "", Примечание_упквк TEXT DEFAULT "", Дата_обесп_упквк TEXT DEFAULT "");
-CREATE TABLE пл_кмпл (НомПл INTEGER UNIQUE REFERENCES "plan" (Пномер) PRIMARY KEY, Нчас_кмпл REAL DEFAULT "(0)", Фчас_кмпл REAL DEFAULT "(0)", ПДата_нач_кмпл TEXT DEFAULT "", ПДата_зав_кмпл TEXT DEFAULT "", ФДата_нач_кмпл TEXT DEFAULT "", ФДата_зав_кмпл TEXT DEFAULT "", Примечание_кмпл TEXT DEFAULT "", Дата_обесп_кмпл TEXT DEFAULT "");
-CREATE TABLE пл_откк (НомПл INTEGER UNIQUE REFERENCES "plan" (Пномер) PRIMARY KEY, Нчас_откк REAL DEFAULT "(0)", Фчас_откк REAL DEFAULT "(0)", ПДата_нач_откк TEXT DEFAULT "", ПДата_зав_откк TEXT DEFAULT "", ФДата_нач_откк TEXT DEFAULT "", ФДата_зав_откк TEXT DEFAULT "", Примечание_откк TEXT DEFAULT "", Дата_обесп_откк TEXT DEFAULT "");
-
-ALTER TABLE пл_заг ADD COLUMN Дата_обесп_заг TEXT NOT NULL DEFAULT "";
-ALTER TABLE пл_ко ADD COLUMN Дата_обесп_ко TEXT NOT NULL DEFAULT "";
-ALTER TABLE пл_компл ADD COLUMN Дата_обесп_компл TEXT NOT NULL DEFAULT "";
-ALTER TABLE пл_мех ADD COLUMN Дата_обесп_мех TEXT NOT NULL DEFAULT "";
-ALTER TABLE пл_оуп ADD COLUMN Дата_обесп_оуп TEXT NOT NULL DEFAULT "";
-ALTER TABLE пл_покр ADD COLUMN Дата_обесп_покр TEXT NOT NULL DEFAULT "";
-ALTER TABLE пл_сб ADD COLUMN Дата_обесп_сб TEXT NOT NULL DEFAULT "";
-ALTER TABLE пл_топ ADD COLUMN Дата_обесп_топ TEXT NOT NULL DEFAULT "";
-ALTER TABLE пл_отк ADD COLUMN Дата_обесп_отк TEXT NOT NULL DEFAULT "";
-ALTER TABLE пл_осил ADD COLUMN Дата_обесп_осил TEXT NOT NULL DEFAULT "";
-
-COMMIT;
-PRAGMA foreign_keys = on;"""
-    #add_db(r'C:/DB_srv/DB_kplan.db',text)
-    exit()

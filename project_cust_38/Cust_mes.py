@@ -1724,11 +1724,24 @@ class Logs():
         name_tbl, name_field = column_name.split('.')
         if obj_name == None:
             obj_name = self._generate_obj_name()
-        res = CSQ.custom_request_c(self.db, f"""SELECT user,datetime_change,new_val FROM journal_log 
+        query = CSQ.SqlQuery(
+            sqlite=f"""SELECT user,datetime_change,new_val FROM journal_log 
          INNER JOIN objects_jur ON objects_jur.s_num = journal_log.obj WHERE objects_jur.name = "{obj_name}" AND 
           journal_log.row = {row} AND (journal_log.column_name = {column_name!r} OR journal_log.column_name = {name_field!r});""",
-                                   rez_dict=True)
-        return res
+            postgres=f"""
+                SELECT 
+                    "user",
+                    created_at as datetime_change,
+                    new_val 
+                FROM journal_log 
+                INNER JOIN objects_jur ON objects_jur.s_num = journal_log.obj 
+                WHERE objects_jur.name = '{obj_name}' 
+                    AND journal_log.row = {row} 
+                    AND (journal_log.column_name = {column_name!r} OR journal_log.column_name = {name_field!r});
+            """,
+            canBranch=True
+        )
+        return CSQ.custom_request_c(self.db, query, rez_dict=True)
 
     def add_note(self, row: int, column_name: str, val: str, name_tbl=None):
         self.obj_name = self._generate_obj_name(name_tbl)
@@ -1738,16 +1751,27 @@ class Logs():
         self.obj_s_num = None
         self.check_obj()
 
-        add_row = [self.obj_s_num, self.row, self.column_name, F.curr_user_c(), F.now(), self.val]
-        CSQ.custom_request_c(self.db, f"""INSERT INTO journal_log (
+        add_row = [self.obj_s_num, self.row, self.column_name, F.curr_user_c(), self.val]
+        query = CSQ.SqlQuery(
+            sqlite=f"""INSERT INTO journal_log (
         obj, 
         row, 
         column_name, 
         user, 
-        datetime_change, 
         new_val 
         )
-                              VALUES ({CSQ.questions_for_mask(add_row)});""", list_of_lists_c=[add_row])
+                              VALUES ({CSQ.questions_for_mask(add_row)});""",
+            postgres=f"""INSERT INTO journal_log (
+        obj, 
+        row, 
+        column_name, 
+        "user", 
+        new_val 
+        )
+                              VALUES ({CSQ.questions_for_mask(add_row, postgres=True)});""",
+            canBranch=True
+        )
+        CSQ.custom_request_c(self.db, query, list_of_lists_c=[add_row])
 
     def _generate_obj_name(self, name_tbl=None):
         if name_tbl == None:
