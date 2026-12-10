@@ -1840,7 +1840,7 @@ class CustAttrs():
     @classmethod
     def aliases(cls):
         return {'ca_alias': 'Имя',
-                'cat_master': 'Мастер',
+                'ca_master': 'Мастер',
                 'ca_type': 'Тип',
                 'ca_del': '    ',
                 'ca_edit': '    ',
