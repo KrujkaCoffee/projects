@@ -19,6 +19,9 @@ class SingletonMeta(type):
             instance = super().__call__(*args, **kwargs)
             cls.__instances[cls] = instance
         return cls.__instances[cls]
+class SimpleDicts():
+    pass
+
 
 class data_app(SingletonMeta):
     app_self:mywindow = None
@@ -35,3 +38,5 @@ class data_app(SingletonMeta):
     gr_prgs_bar:CQT.Cust_progress_bar|None = None
     gr_groups_nar:CMS.Groups_nar|None = None
     user_compositions:CMS.Compositions|None = None
+    states_otk:CMS.StatesOtk|None = None
+    simple_dicts:SimpleDicts|None = SimpleDicts()

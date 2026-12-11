@@ -33,8 +33,8 @@ import  project_cust_38.Cust_emoji as CEMOJ
 import  composition_vipoln as CMPM
 from app_dataclasses import data_app as DTCLS
 from project_cust_38.sub_mes.kro.manage_kro import Kro_manager as MKRO
-
-
+from project_cust_38.Cust_dict_packs import Packs as DPACKS, DictForNaryad as _DictForNaryad
+CFG = USRCNF
 
 class mywindow(QtWidgets.QMainWindow):
     def __init__(self):
@@ -47,7 +47,7 @@ class mywindow(QtWidgets.QMainWindow):
         self.USER_CONFIG: USRCNF.User_config = None
         self.place: USRCNF.Place = None
         USRCNF.Config.user_config.load_user_config(self,DTCLS)
-        USRCNF.BaseSubWindow.set_as_root(self)
+        CFG.BaseSubWindow.set_as_root(self)
         CQT.load_icons(self, 24)
         DTCLS.app_self = self
         CQT.connect_to_resize(self, CMS.tmp_dir())
@@ -87,10 +87,9 @@ class mywindow(QtWidgets.QMainWindow):
         self.ui.bnt_gr_group_remove.clicked.connect(partial(GRM.bnt_group_remove,self))
         self.ui.bnt_gr_nar_remove.clicked.connect(partial(GRM.bnt_nar_remove,self))
         self.ui.btn_crash_header.clicked.connect(partial(GRM.btn_crash_header,self))
-        self.ui.btn_test_apply_gr.clicked.connect(partial(GRM.btn_test_apply_gr,self))
         self.ui.btn_create_vneplan.clicked.connect(self.create_vneplan_from_btn)
-        if not DTCLS.USER_CONFIG.is_developer:
-            self.ui.btn_test_apply_gr.setHidden(True)
+
+
         #===================CHECKBOX
         self.ui.chk_come_back.clicked[bool].connect(self.save_check_box_value_to_temp_file)
         self.load_chk_come_back_state()
@@ -144,6 +143,7 @@ class mywindow(QtWidgets.QMainWindow):
             dev_menu.add_action('Пересчет подытогов', self.update_poditogs)
             dev_menu.add_action('Выставить на паузу не закрытые наряды', self.autostop_nars)
             dev_menu.add_action('Установить время начала нарядов', self.move_start_nars)
+            dev_menu.add_action('Тык...', self.test_func)
 
 
         # ============DB
@@ -157,6 +157,9 @@ class mywindow(QtWidgets.QMainWindow):
         self.db_nomen = F.bdcfg('nomenklatura_erp')
         self.db_act = F.scfg('BDact') + F.sep() + 'BDact.db'
         # =======loads
+        DTCLS.states_otk = CMS.StatesOtk()
+        DTCLS.states_otk.load()
+
         conn,cur = CSQ.connect_bd(self.db_naryd,100)
         self.check_lock_db(CMS.dict_etapi(self, self.db_naryd,""),"","")
         CSQ.close_bd(conn,cur)
@@ -186,6 +189,15 @@ class mywindow(QtWidgets.QMainWindow):
         # 21.05.2026
         self.DICT_DOLGN_ETAP = F.deploy_dict_c(
             CSQ.custom_request_c(self.db_naryd, f"""SELECT * FROM dolgn_etap""", rez_dict=True), 'Должность')
+
+
+        DPACKS.DATA_NARYAD_PACK = _DictForNaryad(
+            self.DICT_DOLGN_ETAP,
+            self.DICT_OPER_NAME,
+            self.DICT_EMPL_FULL,
+            CMS.prepare_dolg_etap_for_calc_pozition_fact_kpl()
+        )
+
         self.app_icons()
 
         self.ui.le_Nparol.setVisible(False)
@@ -209,7 +221,17 @@ class mywindow(QtWidgets.QMainWindow):
         #self.ui.le_parol.setText('2022')
         #userm.log_in(self)
         #self.ui.btn_nekomplect.setEnabled(False)
+    @CQT.onerror
+    def test_func(self,*args):
+        if False:
+            self.glob_otk_kontrol = True
+            nar_obj = CMS.Naryads(195752, CFG.Config.project.db_naryad,
+                                  self.DICT_DOLGN_ETAP, USRCNF.Config.project.db_users, self.DICT_EMPL_FULL)
+            CMS.ending_oform_zav_nar(nar_obj, self.glob_otk_kontrol, self.glob_fio,10094417)
 
+            #self.apply_brak(self.nar_info.nom_nar,True)
+
+        pass
 
     def log_in(self):
         self.auth_manager.log_in()
@@ -233,16 +255,19 @@ class mywindow(QtWidgets.QMainWindow):
     def toggle_visible_btn_group_manage(self,forced_hide=False):
         if not forced_hide and  (F.user_name() in ('a.belyakov' 's.kozyrkov', 'm.moyamsin') or (
                 USRCNF.Config.place.poki == 1 and USRCNF.Config.user_config.User and
-                USRCNF.Config.user_config.User.Подразделение in ('Сборочный цех Производства',
+                USRCNF.Config.user_config.User.Подразделение.strip() in ('Сборочный цех Производства',
                                                                  'Отдел комплектации',
                                                                  'Набивочный цех Производства',
                                                                  'Столярный цех Производства',
                                                                  'Швейный цех Производства',
+                                                                 'Отдел технического контроля',
                                                                  )
         ) or (
                 USRCNF.Config.place.poki == 0 and USRCNF.Config.user_config.User and
                 USRCNF.Config.user_config.User.Подразделение in ('Цех механической обработки Производства',
-            'Отдел комплектации'
+                                                                 "Заготовительный цех Производства",
+
+                                                                 'Отдел комплектации'
                                                                  )
         )
         ):
@@ -908,8 +933,8 @@ class mywindow(QtWidgets.QMainWindow):
         rez_set = set()
 
         for dse in spis_kd:
-            tmp = dse.split('$')
-            put_docs = dict_dse[tmp[1]]
+            tmp:list[str] = dse.split('$')
+            put_docs:str = dict_dse[tmp[1]]
             rez_set.add((tmp[0],tmp[1],put_docs))
 
         rez_spis = list(rez_set)
@@ -1417,6 +1442,7 @@ class mywindow(QtWidgets.QMainWindow):
             self.ui.btn_zaconch.setText('ПРИНЯТО')
             self.ui.btn_nachat.setText('ПРЕДЪЯВЛЕНО(НАЧАТЬ)')
             fill_cmbs_type_brak(self)
+            self.ui.btn_pauza.setEnabled(not F.boolm(self.nar_info.group_id))
         else:
             self.ui.fr_fio_for_otk.setHidden(True)
             self.ui.btn_pauza.setText('Пауза')
@@ -1500,6 +1526,7 @@ class mywindow(QtWidgets.QMainWindow):
                         naryad."Коэфф_сложности", 
                         naryad."Виды_работ", 
                         naryad."Опер_время", 
+                        naryad_state_otk.text as "naryad_state_otk_text", 
                         mk."Статус_ЧПУ", 
                         zagot."Прим_резка", 
                         naryad."ФИО_для_ОТК" , 
@@ -1516,6 +1543,7 @@ class mywindow(QtWidgets.QMainWindow):
                     LEFT JOIN знпр ON знпр.s_num = пл_оуп."Пномер_ЗП"
                     INNER JOIN коды_веплана_для_наряда ON коды_веплана_для_наряда.code = naryad."Внеплан"
                     INNER JOIN zagot ON zagot."Ном_МК" = naryad."Номер_мк" 
+                    INNER JOIN naryad_state_otk ON naryad_state_otk.id = naryad.state_otk 
                     LEFT JOIN naryad_groups ON  (naryad_groups.id_nar = naryad.Пномер AND naryad_groups.fio IN ({user}))
                     LEFT JOIN groups ON (groups.id = naryad_groups.id_group AND groups.user_ref = ?)
                     WHERE коды_веплана_для_наряда.poki = {self.place.poki} AND {postfix} naryad."Подтвержд_вып_дата" = '' AND
@@ -1557,6 +1585,7 @@ class mywindow(QtWidgets.QMainWindow):
                         "naryad"."Коэфф_сложности", 
                         "naryad"."Виды_работ", 
                         "naryad"."Опер_время", 
+                        "naryad_state_otk"."text" as "naryad_state_otk_text", 
                         "mk"."Статус_ЧПУ", 
                         "zagot"."Прим_резка", 
                         "naryad"."ФИО_для_ОТК" , 
@@ -1573,6 +1602,7 @@ class mywindow(QtWidgets.QMainWindow):
                     LEFT JOIN "знпр" ON знпр.s_num = пл_оуп."Пномер_ЗП"
                     INNER JOIN коды_веплана_для_наряда ON коды_веплана_для_наряда.code = naryad."Внеплан"
                     INNER JOIN zagot ON zagot."Ном_МК" = naryad."Номер_мк" 
+                    INNER JOIN naryad_state_otk ON naryad_state_otk.id = naryad.state_otk 
                     LEFT JOIN naryad_groups ON  (naryad_groups.id_nar = naryad.Пномер AND naryad_groups.fio IN ({user}))
                     LEFT JOIN groups ON (groups.id = naryad_groups.id_group AND groups.user_ref = ?)
                     WHERE коды_веплана_для_наряда.poki = {self.place.poki} AND {postfix} naryad."Подтвержд_вып_дата" = '' AND
@@ -1613,7 +1643,7 @@ class mywindow(QtWidgets.QMainWindow):
 
             mk_num = int(nom_mk)
             if mk_num != 0:
-                item['КРО'] = kro_manager_o.get_kro_info_by_mk(mk_num,[int(_) for _ in dse_ids])
+                item['КРО'] = kro_manager_o.get_kro_info_by_mk(mk_num,[int(_) for _ in dse_ids if F.valm(_)])
 
         def fnc_open_kro(t: CQT.TableContext, i: int, name_clm: str, self: mywindow, *args):
             mk = int(t.get_row(i).value('Номер_мк'))
@@ -1623,6 +1653,7 @@ class mywindow(QtWidgets.QMainWindow):
         self.ui.label_12.setText(f'План работ для на {F.now()}')
         DTCLS.user_compositions = CMPM.load_user_compositions([_['Пномер'] for _ in rez])
         DTCLS.table_nar = copy.deepcopy(rez)
+
 
 
         t = CQT.TableContext(tbl)
@@ -1647,6 +1678,9 @@ class mywindow(QtWidgets.QMainWindow):
                     'Номенклатура_ЕРП': 'Номенклатура',
                     'Номер_заказа': 'Заказ',
                     'Номер_проекта': 'Проект',
+                    'Компл_номер_тара': '№ Тары',
+                    'Компл_адрес': 'Адрес',
+                    'naryad_state_otk_text': 'Статус ОТК',
                     }
         CQT.fill_wtabl(rez, tbl,auto_type=True,font_size=12,styleSheet=CQT.MES_EDIT_CSS,
                        selectionBehavior='SelectRows',sortingEnabled=True,aliases_header=aliases,
@@ -1658,7 +1692,7 @@ class mywindow(QtWidgets.QMainWindow):
         clr = CMS.Color_tbl(10)
         gr_emoj = CEMOJ.EmojiMain.ДокументыДанные.folder.symbol
         with CQT.table_updating(t):
-            hide_fields = {'Норматив время','Компл_номер_тара','Компл_адрес','Задание','Виды_работ',
+            hide_fields = {'Норматив время','Задание','Виды_работ',
                            'Опер_время','ФИО_для_ОТК','Операции','_id','_gr_summ','ДСЕ_ID'}
             for column_name in hide_fields:
                 t.hide(column_name)
@@ -1673,6 +1707,9 @@ class mywindow(QtWidgets.QMainWindow):
                     row.set_value('Группа', f'{gr_emoj}({round(F.valm(row.value("_gr_summ")),2)}) {row.value("Группа")}' )
                     fl_gr_found = True
                 self.upd_color_priority(row)
+                if row.value('naryad_state_otk_text'):
+                    row.set_color_background(*CMS.Color_tbl(10).rgb)
+
             if not fl_gr_found:
                 t.hide('Группа')
 
@@ -1682,7 +1719,7 @@ class mywindow(QtWidgets.QMainWindow):
         t.add_column_events('КРО', on_double_click=fnc_open_kro, parent_self=self)
         CMPM.fill_table_compositions()
         CQT.fill_filtr_c(self,tblf,tbl,hidden_scroll=True, show_header=False,
-                         combo_dict={'Распред_ФИО':None,'Внеплан':None},
+                         combo_dict={'Распред_ФИО':None,'Внеплан':None,'naryad_state_otk_text':None},
                          check_box_dict={'Номер_заказа':None,'Номер_проекта':None})
 
 
@@ -2260,65 +2297,111 @@ class mywindow(QtWidgets.QMainWindow):
                 print(f'    added_pause {cntr}/{cnt}',end='\n\n')
 
     @CQT.onerror
-    def stop_nar(self, vid_stop):
-        def apply_brak(self, nom_nar, msg_into_b24=True):
-            usr_1 = ''
-            usr_2 = ''
-            list_empl_braks = CQT.list_from_wtabl_c(self.ui.tbl_empl_brak, rez_dict=True)
-            coun_select_empl_brak = 0
-            for item in list_empl_braks:
-                if item['Чек'] == '1':
-                    if usr_1 == '':
-                        usr_1 = item['ФИО']
-                    else:
-                        if usr_2 == '':
-                            usr_2 = item['ФИО']
+    def apply_brak(self, nom_nar, msg_into_b24=True):
+        usr_1 = ''
+        usr_2 = ''
+        list_empl_braks = CQT.list_from_wtabl_c(self.ui.tbl_empl_brak, rez_dict=True)
+        coun_select_empl_brak = 0
+        for item in list_empl_braks:
+            if item['Чек'] == '1':
+                if usr_1 == '':
+                    usr_1 = item['ФИО']
+                else:
+                    if usr_2 == '':
+                        usr_2 = item['ФИО']
 
-                    coun_select_empl_brak += 1
-            if coun_select_empl_brak > 2:
-                CQT.msgbox(f'Можно выбрать не более двух ответственных за брак')
-                return False
-            if usr_1 == '' and usr_2 == '':
-                CQT.msgbox(f'Не выбран ответственный за брак')
-                return False
-            # if self.ui.lbl_fio_for_otk.text() != '':
-            #    usr_1, usr_2 = self.ui.lbl_fio_for_otk.text().split('|')
+                coun_select_empl_brak += 1
+        if coun_select_empl_brak > 2:
+            CQT.msgbox(f'Можно выбрать не более двух ответственных за брак')
+            return False
+        if usr_1 == '' and usr_2 == '':
+            CQT.msgbox(f'Не выбран ответственный за брак')
+            return False
+        # if self.ui.lbl_fio_for_otk.text() != '':
+        #    usr_1, usr_2 = self.ui.lbl_fio_for_otk.text().split('|')
 
-            prim = self.ui.te_zamechain.toPlainText().strip().replace('\n', 'LF')
-            row = [F.now(), self.ui.lbl_abstract.text(), nom_nar, prim,
-                   usr_1, usr_2]
-            num_brak = CSQ.custom_request_c(self.bd_naryad,
-                                            f"""INSERT INTO brak (date,empl,nom_nar,msg,usr_1,usr_2) VALUES ({CSQ.questions_for_mask(row)}) RETURNING s_num""",
+        prim = self.ui.te_zamechain.toPlainText().strip().replace('\n', 'LF')
+        user = self.ui.lbl_abstract.text()
+        if not user:
+            user = CFG.Config.user_config.User.ФИО
+        row = [F.now(), user, nom_nar, prim,
+               usr_1, usr_2]
+
+
+        num_brak = CSQ.custom_request_c(self.bd_naryad,
+                                            f"""INSERT INTO brak (date,empl,nom_nar,msg,usr_1,usr_2) 
+                                        VALUES ({CSQ.questions_for_mask(row)}) RETURNING s_num""",
                                             list_of_lists_c=row, one=True, rez_dict=True)['s_num']  # 10.11.25
-            # num_brak = CSQ.custom_request_c(self.bd_naryad, f"""SELECT s_num FROM brak ORDER BY s_num DESC LIMIT 1""",
-            rows_list_brak = []
-            for item in self.list_otk_brak[1:]:
-                item.append(num_brak)
-                rows_list_brak.append(copy.copy(item))
+        # num_brak = CSQ.custom_request_c(self.bd_naryad, f"""SELECT s_num FROM brak ORDER BY s_num DESC LIMIT 1""",
+        rows_list_brak = []
+        for item in self.list_otk_brak[1:]:
+            item.append(num_brak)
+            rows_list_brak.append(copy.copy(item))
 
-            CSQ.custom_request_c(self.bd_naryad,
+
+        CSQ.custom_request_c(self.bd_naryad,
                                  f"""INSERT INTO list_brak (group_1,group_2,group_3,neisprav,count_dse,num_list_brak)
-                                      VALUES ({CSQ.questions_for_mask(rows_list_brak[0])})""",
+                                  VALUES ({CSQ.questions_for_mask(rows_list_brak[0])})""",
                                  list_of_lists_c=rows_list_brak)
 
-            if msg_into_b24:
-                try:
-                    hat = copy.copy(self.list_otk_brak[0])
-                    hat[3] = "Неисправимый"
-                    hat[4] = "Кол-во ДСЕ"
-                    hat.append("№ МЕС")
-                    sender = B24.B24Sender()
-                    msg_rows = [f'    {i + 1}.' + " | ".join([str(it) for it in _]) for i, _ in
-                                enumerate(self.list_otk_brak[1:])]
-                    msg_rows.insert(0, f'      ' + " | ".join(hat))
-                    txt_rows = "\n".join(msg_rows)
-                    result_msg = f'{F.now()} на {usr_1} {usr_2}\nпо наряду {nom_nar}, зарегистрирован брак ({prim.replace("LF", " ")}):\n' + txt_rows
-                    sender.send_msg_by_action('Только брак', result_msg)
-                except:
-                    print(f'Не удалось вывести в Б24 сообщение')
-                    pass
+        class SimpClsPoints_of_brak(F._SimpMeta):
+            Кат_1: str
+            Кат_2: str
+            Кат_3: str
+            Тип: int
+            Кол_во: int
 
-            return True
+            @property
+            def category(self)-> str:
+                return f'{self.Кат_1}|{self.Кат_2}|{self.Кат_3}'
+
+            @property
+            def fixable(self)-> str:
+                if self.Тип == 1:
+                    return f'{CEMOJ.СтатусыПроизводства.alert.symbol} Неисправимый'
+                return f'Исправимый'
+
+        def limit_row(row: str)-> str:
+            if not isinstance(row,str):
+                return ''
+            LIMIT_NOMEN = 80
+            row_limited = f'{row[:LIMIT_NOMEN - 3]}...' if len(
+                row) > LIMIT_NOMEN else row
+            return row_limited
+
+        if msg_into_b24:
+            try:
+                nar_o = CMS.Naryads(int(nom_nar))
+                nar_o.get_mk()
+
+                list_points = [SimpClsPoints_of_brak._from_dict(_) for _ in F.list_of_lists_to_list_of_dicts(copy.copy(self.list_otk_brak))]
+
+                tbl_msg = [
+                    {'Параметр': 'Наряд №', 'Значение': nom_nar},
+                    {'Параметр': 'Проект', 'Значение': f'{nar_o.mk.Номер_проекта} {nar_o.mk.Номер_заказа}'},
+                    {'Параметр': 'Номенклатура','Значение': f'{limit_row(nar_o.mk.Номенклатура)}'},
+                    {'Параметр': 'Распределил', 'Значение': f'{nar_o.Распред_ФИО}'},
+                    {'Параметр': 'Описание', 'Значение': f'{limit_row(prim.replace("LF", " "))}'},
+                    {'Параметр': 'Проверяемый', 'Значение': f'{usr_1} {usr_2}'},
+                    {'Параметр': 'Контролёр', 'Значение': f'{user}'},
+
+                ]
+                for i ,it in enumerate(list_points):
+                    tbl_msg.append({'Параметр': f'Несоотв-е {i+1} гр.', 'Значение': f'{it.Кат_3}'},)
+                    tbl_msg.append({'Параметр': f'Несоотв-е {i+1} кол-во', 'Значение': f'{it.Кол_во}'},)
+                    tbl_msg.append({'Параметр': f'Несоотв-е {i+1} тип', 'Значение': f'{it.fixable}'},)
+
+                CMS.send_tbl_b24_by_action(f'{F.now()} зарегистрирован брак № {num_brak}:\n',
+                                           'Только брак', tbl_msg)
+            except:
+                print(f'Не удалось вывести в Б24 сообщение')
+                pass
+
+        return True
+
+    @CQT.onerror
+    def stop_nar(self, vid_stop):
+        vid_brak = ''
 
         # ===============================================================================
         if self.nar_info is None:
@@ -2329,44 +2412,13 @@ class mywindow(QtWidgets.QMainWindow):
         nom_nar = self.nar_info.nom_nar
         group_id = self.nar_info.group_id
         composition = self.nar_info.composition
-        nar_obj = CMS.Naryads(nom_nar, db_nar,
-                              self.DICT_DOLGN_ETAP, USRCNF.Config.project.db_users, self.DICT_EMPL_FULL)
+        nar_obj = CMS.Naryads(nom_nar, db_nar)
         lbl_abstract = self.ui.lbl_abstract.text()
         zadanie = self.ui.textBrowser_zadanie.toPlainText().replace('\n', 'LF')
         primech = self.ui.te_zamechain.toPlainText().strip()
         nom_mk = self.nar_info.mk
 
-        if vid_stop == 'Приостановлен':
-            if primech == '' or len(primech) < 4:
-                if self.glob_otk_kontrol:
-                    self.ui.te_zamechain.setText('Несоответствие требованиям КД в результате контроля ОТК')
-                    primech = self.ui.te_zamechain.toPlainText().strip()
-                else:
-                    CQT.blink_obj_c(self, 2, self.ui.te_zamechain, 'Не указана причина паузы')
-                    return
-
-            if self.glob_otk_kontrol:
-                mods = CQT.get_key_modifiers(self)
-                if mods == []:
-                    if len(self.list_otk_brak) <= 1:
-                        CQT.msgbox(f'Список браков пуст')
-                        return
-                    if not self.check_abstrakt(primech):
-                        return
-                    if not apply_brak(self, nom_nar):
-                        return
-                if 'shift' in mods:
-                    if len(self.list_otk_brak) > 1:
-                        CQT.msgbox(f'Список браков НЕ пуст')
-                        return
-
-        if vid_stop == 'Завершен':
-            if not CMS.check_id_peresil(self, nom_nar, self.ui.le_id_peresil.text(), kod_oper=2):
-                return
-            if not self.check_abstrakt(primech):
-                return
-        # ++ 15.07.25 по задаче 100056733
-
+        # =======check==============
         try:
             if self.glob_otk_kontrol:
                 lbl_abstract = self.glob_fio
@@ -2390,8 +2442,6 @@ class mywindow(QtWidgets.QMainWindow):
         if pnomer_nach == False:
             return
 
-        # =======check==============
-
         if self.check_dostupnosti_nar(nom_nar) == False:
             tab = self.ui.tabWidget_2
             tab.setCurrentIndex(CQT.number_table_by_name_c(tab, 'Доступные наряды'))
@@ -2402,16 +2452,53 @@ class mywindow(QtWidgets.QMainWindow):
         if last_status_nar != 'Начат':
             CQT.msgbox('Статус наряда не позволяет выполнить действие')
             return
-
         #======================================
-        is_idle = zadanie == 'ПРОСТОЙ'
-        if not jur_obj.add_new_row(self.DICT_EMPL_FULL, lbl_abstract, F.now(), vid_stop, primech, is_idle):  # 15.05.25
-            return
 
+        if vid_stop == 'Приостановлен':
+            if primech == '' or len(primech) < 4:
+                if self.glob_otk_kontrol:
+                    self.ui.te_zamechain.setText('Несоответствие требованиям КД в результате контроля ОТК')
+                    primech = self.ui.te_zamechain.toPlainText().strip()
+                else:
+                    CQT.blink_obj_c(self, 2, self.ui.te_zamechain, 'Не указана причина паузы')
+                    return
+
+            if self.glob_otk_kontrol:
+                mods = CQT.get_key_modifiers(self)
+                if mods == []:
+                    if len(self.list_otk_brak) <= 1:
+                        CQT.msgbox(f'Список браков пуст')
+                        return
+                    if not self.check_abstrakt(primech):
+                        return
+                    if not self.apply_brak( nom_nar):
+                        return
+                    vid_brak = ' (Не принят)'
+                    nar_obj.set_state_otk(DTCLS.states_otk.not_accepted)
+                if 'shift' in mods:
+                    if len(self.list_otk_brak) > 1:
+                        CQT.msgbox(f'Список браков НЕ пуст')
+                        return
+
+        if vid_stop == 'Завершен':
+            if not CMS.check_id_peresil(self, nom_nar, self.ui.le_id_peresil.text(), kod_oper=2):
+                return
+            if not self.check_abstrakt(primech):
+                return
+            if self.glob_otk_kontrol:
+                nar_obj.set_state_otk(DTCLS.states_otk.accepted)
+                vid_brak = ' (Принят)'
+        # ++ 15.07.25 по задаче 100056733
+
+
+        is_idle = zadanie == 'ПРОСТОЙ'
+        journal_id = jur_obj.add_new_row(self.DICT_EMPL_FULL, lbl_abstract, F.now(), vid_stop, primech, is_idle)
+        if not journal_id:  # 15.05.25
+            return
         # ======================================
 
         if vid_stop == 'Завершен':
-            CMS.ending_oform_zav_nar(nar_obj, jur_obj, self.glob_otk_kontrol, self.glob_fio)
+            CMS.ending_oform_zav_nar(nar_obj, self.glob_otk_kontrol, self.glob_fio, journal_id)
         #==============группировка=====================================
         if group_id:
             GRM.apply_group_event(int(group_id),int(nom_nar))
@@ -2420,7 +2507,7 @@ class mywindow(QtWidgets.QMainWindow):
         # ======================================
         self.zapoln_tabl_naryadov()
 
-        CQT.msgbox(f'Наряд успешно {vid_stop}')
+        CQT.msgbox(f'Наряд успешно {vid_stop}{vid_brak}')
         if self.ui.chk_come_back.isChecked(): # если стоит галочка вернуться обратно то...
             self.clear_naryad_bar()
             self.select_default_tab()

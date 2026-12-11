@@ -1,13 +1,9 @@
 from __future__ import annotations
 import project_cust_38.Cust_Qt as CQT
-import project_cust_38.Cust_Functions as F
 import project_cust_38.Cust_mes as CMS
-import project_cust_38.Cust_SQLite as CSQ
 from project_cust_38 import Cust_config as CFG
-from docxtpl import DocxTemplate
-from pathlib import Path
 from typing import TYPE_CHECKING
-import classes as CLSS
+
 from app_dataclasses import data_app as DTCLS
 if TYPE_CHECKING:
     from vipoln import mywindow

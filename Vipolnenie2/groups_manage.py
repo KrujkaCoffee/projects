@@ -64,12 +64,15 @@ def tbl_nar_in_groupsDoubleClicked(i,j,*args):
     s_num = row.value('Пномер')
     tg = CQT.TableContext(DTCLS.app_self.ui.tbl_filter_in_groups)
     for row_c in tg.rows():
-        gr:Group_filtr = row_c.value('Пномер',get_cust_content=True)
-        if int(s_num) in  gr.nnar:
-            btn:CQT.QtWidgets.QPushButton = row_c.widget('Пномер')
-            btn.setChecked(not btn.isChecked())
-            toggle_filtr_btn()
-            return
+        gr:Group_filtr = row_c.value('Пномер',get_cust_content=True,num=MODIFIER_USER_DATA-100)
+        if gr is not None:
+            if int(s_num) in  gr.nnar:
+                btn:CQT.QtWidgets.QPushButton = row_c.widget('Пномер')
+                btn.setChecked(not btn.isChecked())
+                toggle_filtr_btn()
+
+
+
 def _detect_gr()-> CMS.Group_nar|None:
     tbl = DTCLS.app_self.ui.tbl_edit_gr_groups
     tbln = DTCLS.app_self.ui.tbl_edit_gr_nars
@@ -89,6 +92,7 @@ def _detect_s_num_nar()->[int]:
     if not selected_rows:
         CQT.msgbox(f'Не выбрана строка наряда',app_self=DTCLS.app_self)
         return []
+
     s_nums = [int(row.value('Пномер')) for row in selected_rows]
     return s_nums
 def bnt_group_remove(self:mywindow):#Расформировать группу
@@ -128,18 +132,7 @@ def bnt_nar_remove(self:mywindow):#Убрать наряд
         if int(row.value('id')) == gr.id:
             row.set_current('id')
             tbl_edit_gr_groups_click()
-@CQT.onerror
-def btn_test_apply_gr(self:mywindow,*args):# для теста при разработке
-    tbl_nar = DTCLS.app_self.ui.tbl_naryadi
-    t = CQT.TableContext(tbl_nar)
-    row = t.current_row()
-    s_num_gr = row.value('_id')
-    if not s_num_gr:
-        return
-    s_num_nar = row.value('Пномер')
-    s_num_nar = 201
-    apply_group_event(int(s_num_gr),int(s_num_nar))
-    pass
+
 
 def apply_comp_event(composition:CMS.Composition,s_num_main_nar:int)->bool:
     jur = CMS.Jurnal_nar(DTCLS.USER_CONFIG.common_config.db_naryad, s_num_main_nar, DTCLS.USER_CONFIG.User.ФИО,
@@ -411,6 +404,7 @@ def fill_table_nar(set_nars=None):
                 row.set_color_font(200, 200, 200)
             else:
                 row.set_value('', CEMOJ.СтатусыПроизводства.success_tin.symbol)
+
 def toggle_filtr_btn():
     filtr = DTCLS.gr_filter_nar
     set_nars = filtr.calc_selectd_nars()
@@ -462,6 +456,12 @@ def recalc_name_group()->str:
 
 MODIFIER_USER_DATA = 100
 
+
+def fnc_checked_btn(row: int, column: int, gr: Group_filtr, *args):
+    toggle_filtr_btn()
+    DTCLS.app_self.ui.le_name_gr.setText(recalc_name_group())
+
+
 @CQT.onerror
 def load_tbl_filter():
     ui = DTCLS.app_self.ui
@@ -477,9 +477,7 @@ def load_tbl_filter():
     rez_tbl  = gr.gen_tbl()
     rez_data_tbl  = gr.gen_data_tbl()
 
-    def fnc_checked(row: int, column: int, gr: Group_filtr, *args):
-        toggle_filtr_btn()
-        DTCLS.app_self.ui.le_name_gr.setText(recalc_name_group())
+
 
     with CQT.table_updating(tbl_filter_in_groups):
         CQT.fill_wtabl(rez_tbl,
@@ -497,11 +495,15 @@ def load_tbl_filter():
                     continue
                 grop:Group_filtr = CQT.getCustData(row.item(k),modifier= MODIFIER_USER_DATA)
                 btn = CQT.add_btn(row.tbl,row.i,ki,val,checkable=True,
-                                  conn_func_checked_row_col=fnc_checked,cell_val=grop)
+                                  conn_func_checked_row_col=fnc_checked_btn,cell_val=grop)
                 grop.btn = btn
 
     CQT.load_column_widths(DTCLS.app_self, tbl_filter_in_groups, CMS.tmp_dir())
-    fill_table_nar()
+    filtr = DTCLS.gr_filter_nar
+
+    set_nars = filtr.calc_selectd_nars()
+
+    fill_table_nar(set_nars)
     #t_filter_in_groups.tbl.resizeRowsToContents()
     #t_filter_in_groups.tbl.setFixedHeight(t_filter_in_groups.tbl.rowHeight(0))
 
