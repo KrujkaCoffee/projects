@@ -7848,8 +7848,20 @@ class Msg_b24():
             raise ValueError("Тип сообщения отсутствует в классе")
         msg_str, form_dict, basement_msg = self.generate_msg(type_msg)
         print(f'{msg_str}\n{form_dict}\n{basement_msg}')
+        sender = CB24.B24Sender()
+
         for chat in Msg_b24.DATA_MSG_DICT[type_msg]['chats']:
-            send_info_mk_b24_by_action(msg_str, chat, form_dict=form_dict, basement_msg=basement_msg, poki=self.poki)
+
+            chat_id = sender.get_chat_id_by_action(chat, poki=self.poki)
+            if not chat_id:
+                logging.warning(f'Чат {chat!r} не определен для poki={self.poki} ')
+                continue
+            response = sender.send_msg_by_chat_id(
+                chat_id, msg_str,
+                form_dict=form_dict,
+                basement_msg=basement_msg)
+            if not response:
+                CQT.msgbox('Ошибка отправки в Б24')
             if tbl:
                 send_tbl_b24_by_action('Изменения:', chat, tbl, poki=self.poki)
 
@@ -19125,8 +19137,8 @@ def user_access_ext(rule: str = None, msg: bool = True) -> bool:
 
 
 def user_access(db: str = None, rule: str = None, fio: str = None, msg: bool = True, rez='') -> bool:
-    if CFG.Config.user_config.is_developer:
-       return True
+    # if CFG.Config.user_config.is_developer:
+    #    return True
     return user_access_ext(rule, msg)  # TECT новой таблицы по должностям
 
     if db is None:

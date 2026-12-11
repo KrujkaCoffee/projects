@@ -9358,6 +9358,16 @@ def compare_nomen_tnved_code(self,vid_nomen_uuid:str)->list[dict]:
         "jotun_": ("paint_solvent", "эмаль", "other"),
     }
     RULES = [
+        # СВАРКА — ВЫШЕ всего проката, иначе «пруток» и «ВТ1» перехватывают
+        ("welding", [
+            r"\bэлектрод",                         # электроды
+            r"свар\w*\s+(проволок|прут)",          # сварочная проволока/прутки
+            r"(проволок|прут\w*)\s+свар",          # проволока/прутки сварочные
+            r"\bсв[-\s]\d",                        # Св-08Г2С, св 04Х19Н9
+            r"\bautrod\b", r"\btigrod\b",          # ESAB бренды
+            r"\bmig\s+ewc\b", r"\bok\s+autrod\b",
+            r"наплав\w*\s+проволок",               # наплавочная
+        ], 96),
         ("profiled_sheet", [
             r"профнастил", r"профилирован",
             r"\bн\d{2,3}\s+\d+",  # Н57 750
@@ -9438,7 +9448,7 @@ def compare_nomen_tnved_code(self,vid_nomen_uuid:str)->list[dict]:
         ("bearing", [r"\bподшипник"], 25),
         ("steel_ball", [r"\bшарик\b", r"\bшары?\b"], 25),
 
-        ("pipe_fitting", [r"муфт", r"\bфлан", r"\bотвод", r"тройник",
+        ("pipe_fitting", [r"муфт", r"\bфланец\b|\bфланцев\w*\s+(соединен|арматур)", r"\bотвод", r"тройник",
                           r"\bниппел", r"\bсгон"], 20),
 
         ("rolled_steel_pipe", [r"\bтруб"], 10),
@@ -9461,7 +9471,7 @@ def compare_nomen_tnved_code(self,vid_nomen_uuid:str)->list[dict]:
 
     # признаки размера: [мm]\d+ — и кириллица, и латиница, без \b
     REQUIRED_HINTS = {
-
+        "welding": r"\d",
         "SHEET_SIZE": r"\d+[.,]\d+|\b\d{1,2}\b|\d+\s*[xх]\s*\d+",
         "fastener_bolt": r"[мm]?\s*\d+[.,]?\d*\s*[xх]\s*\d+|[мm]\d+",
         "fastener_screw": r"[мm]?\s*\d+[.,]?\d*\s*[xх]\s*\d+|[мm]\d+",
@@ -9490,55 +9500,184 @@ def compare_nomen_tnved_code(self,vid_nomen_uuid:str)->list[dict]:
         "steel_ball": r"\d",
     }
 
+    def parse_housing(name: str):
+        s = normalize(name or "").upper()
+        # кириллические двойники → латиница
+        s = s.replace("С", "C").replace("Р", "P").replace("У", "Y").replace("Х", "X")
+        # порядок важен: UCFL до UCF, UCP до UC
+        if "UCFL" in s: return "UCFL"
+        if "UCP" in s: return "UCP"
+        if "UCT" in s: return "UCT"
+        if "UCF" in s: return "UCF"
+        if "SNH" in s: return "SNH"
+        if "SNG" in s: return "SNG"
+        return ""
+    def _num(x):
+        """'4,2' или '4.2' → 4.2; '4' → 4; кривое → None."""
+        x = str(x).replace(",", ".")
+        try:
+            f = float(x)
+            return int(f) if f.is_integer() else f
+        except (ValueError, TypeError):
+            return None
+
+    def _find_thickness(s2):
+        """Толщина листа: дробное приоритетно, иначе целое 1–30, без марок."""
+        s3 = re.sub(r"\bвт1[-\s]?0\b", " ", s2)
+        s3 = re.sub(r"\bамг\S*\b", " ", s3)
+        s3 = re.sub(r"\bамц\S*\b", " ", s3)
+        s3 = re.sub(r"\bад-?[0-9]*[а-я0-9]*\b", " ", s3)
+        s3 = re.sub(r"\b[0-9]{2}х[0-9]{2}[а-я0-9]*\b", " ", s3)
+        s3 = re.sub(r"\bст[0-9]+[а-я0-9]*\b", " ", s3)
+        s3 = re.sub(r"\b[а-я][0-9]+[а-я0-9]*\b", " ", s3)
+        m = re.search(r"(\d+[.,]\d+)", s3)
+        if m:
+            return _num(m.group(1))
+        for mm in re.finditer(r"\b(\d{1,2})\b", s3):
+            v = int(mm.group(1))
+            if 1 <= v <= 30:
+                return v
+        return None
+
+    def parse_welding(name: str):
+        s = normalize(name or "")
+        out = {"wtype": "", "wmaterial": "", "diameter": None}
+
+        # ---------- 1) тип ----------
+        # порошковая — раньше остальных, т.к. бывает «порошковая проволока»
+        if re.search(r"порошков|flux[\s-]?cored|\bfcw\b|e71t", s):
+            out["wtype"] = "wire_flux"
+        elif re.search(r"проволок|\bautrod\b", s):
+            out["wtype"] = "wire"
+        elif re.search(r"\bпрут|\btigrod\b", s):
+            out["wtype"] = "rod"
+        elif re.search(r"\bэлектрод", s):
+            out["wtype"] = "electrode"
+
+        # ---------- 2) материал ----------
+        if re.search(r"\bвт1|титан", s):
+            out["wmaterial"] = "titanium"
+        elif re.search(r"5356|4047|алюмин|\bал\b|\bамг", s):
+            out["wmaterial"] = "aluminum"
+        elif re.search(r"308l|309l|316l|347l?|х19н9|х19н11|х25н13|х23н28|х16н25", s):
+            out["wmaterial"] = "stainless"
+        elif re.search(r"nicrmo|\bn1\b", s):
+            out["wmaterial"] = "nickel"
+        elif re.search(r"crmo|хмф|хгсм|хн2м|08г2с|er70s|\bsg2\b|\bsg3\b|09г2с", s):
+            out["wmaterial"] = "carbon_lowalloy"
+        elif re.search(r"панч|наплав", s):
+            out["wmaterial"] = "hardfacing"
+        else:
+            out["wmaterial"] = "other"
+
+        # ---------- 3) диаметр ----------
+        # чистим марки Св-XX..., 08ХГ2С, чтобы их цифры не стали диаметром
+        s2 = re.sub(r"\bсв[-\s][а-яё\d]+", " ", s)
+        s2 = re.sub(r"\b\d{2}[хx][а-яё\d]*", " ", s2)  # 08Г2С, 04Х19Н9
+        s2 = re.sub(r"\b\d[хx][а-яё\d]*", " ", s2)  # 9ХС и подобное
+        s2 = re.sub(r"\b\d{3,4}l?si?\b", " ", s2)  # 308LSI, 316LSI
+        s2 = re.sub(r"\bnicrmo[-\s]?\d*\b", " ", s2)
+        s2 = re.sub(r"\bcrmo\s*\d*\b", " ", s2)
+        s2 = re.sub(r"\bn\d\b", " ", s2)
+        s2 = re.sub(r"\bsg\d\b", " ", s2)
+        s2 = re.sub(r"\ber70s[-\s]?\d\b", " ", s2)
+
+        # 3.1 D×L: 3,2х345, 2.0×1000, 3*350
+        m = re.search(r"(\d+(?:[.,]\d+)?)\s*[xх*]\s*\d+", s2)
+        if m:
+            out["diameter"] = _num(m.group(1))
+        else:
+            # 3.2 Ø1,2 / ф.3,2 / d=3 / D=3,0
+            m = re.search(r"[øØ]\s*(\d+(?:[.,]\d+)?)", s2)
+            if not m:
+                m = re.search(r"\bф\.?\s*(\d+(?:[.,]\d+)?)", s2)
+            if not m:
+                m = re.search(r"\b[дd]\s*[=\.]?\s*(\d+(?:[.,]\d+)?)", s2)
+            # 3.3 «1,2 мм» / «1.2mm»
+            if not m:
+                m = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:мм|mm)\b", s2)
+            # 3.4 fallback — первое 1–2-значное, не из марки
+            if not m:
+                m = re.search(r"(?<!\d)(\d{1,2}(?:[.,]\d+)?)(?!\d)", s2)
+            if m:
+                out["diameter"] = _num(m.group(1))
+
+        return out
+
     def parse_bearing(name: str, block: str):
         s = normalize(name or "")
         out = {"btype": "", "bore": ""}
 
         # ---------- 1) описательное слово ----------
-        if re.search(r"\bигольчат", s):
+        if re.search(r"игольчат", s):
             out["btype"] = "needle"
-        elif re.search(r"\bшариков|\bшарик\b", s):
+        elif re.search(r"шариков|шарик\b", s):
             out["btype"] = "ball"
-        elif re.search(r"\bроликов", s):
-            out["btype"] = "roller"
-        elif re.search(r"\bшарик", s):
-            out["btype"] = "ball"
-
+        elif re.search(r"роликов", s):
+            out["btype"] = "roller_cyl"
+        elif re.search(r"коническ", s):
+            out["btype"] = "tapered"
+        elif re.search(r"сферическ", s):
+            out["btype"] = "roller_spherical"
+        elif re.search(r"\bnj\d|\bnu\d|\bnup\d|\bn\d{3}\b", s):
+            out["btype"] = "roller_cyl"
+        elif re.search(r"\bjp\d|\bjm\d", s):
+            out["btype"] = "tapered"
         # ---------- 2) упорный ----------
         if re.search(r"\bупорн", s):
-            base = out["btype"] or "ball"  # «упорный» без типа = шариковый упорный
-            out["btype"] = f"{base}_thrust"
+            base = out["btype"] or "ball"
+            # упорный шариковый → ball_thrust; упорный роликовый → roller_thrust
+            if base in ("ball",):
+                out["btype"] = "ball_thrust"
+            elif base in ("roller_cyl", "roller_spherical", "tapered", "needle"):
+                out["btype"] = "roller_thrust"
+            else:
+                out["btype"] = "ball_thrust"
 
         # ---------- 3) из обозначения ----------
         if not out["btype"]:
-            # главный цифровой токен 3–7 цифр (6-107, 6203, 1000908)
             m = re.search(r"(?<![\d.])(\d{3,7})(?![\d.])", s)
             if m:
                 num = m.group(1)
-
-                # 3.1 ISO 4-значные (6203, 6305, 7204, 8105)
-                if len(num) == 4:
+                # 3.0 ГОСТ-серии: пробуем с префиксом и без (класс точности 1,2,5,6,7)
+                if len(num) >= 4 and not out["btype"]:
+                    series_map = {
+                        "36": "ball_angular", "46": "ball_angular", "66": "ball_angular",
+                        "32": "roller_cyl",
+                        "35": "roller_spherical",
+                        "72": "tapered", "73": "tapered", "75": "tapered", "76": "tapered",
+                    }
+                    for cand in (num, num[1:] if num[0] in "12567" else None):
+                        if cand and len(cand) >= 4 and cand[:2] in series_map:
+                            out["btype"] = series_map[cand[:2]]
+                            break
+                # 3.1 ISO 4-значные
+                if len(num) == 4 and num[0] != "0":
                     a, b = num[0], num[1]
-                    if a == "6" and b in "2345":
-                        out["btype"] = "ball"  # 62xx/63xx — шариковый радиальный
-                    elif a == "7" and b in "2345":
-                        out["btype"] = "tapered"  # 72xx/73xx — конический роликовый
+                    if a == "6" and b in "0123":
+                        out["btype"] = "ball"  # 60xx/61xx/62xx/63xx — radial ball
+                    elif a == "6" and b in "789":
+                        out["btype"] = "ball_angular"  # 67xx/68xx/69xx — angular
+                    elif a == "7" and b in "0123":
+                        out["btype"] = "tapered"
                     elif a == "8" and b in "1234":
-                        out["btype"] = "ball_thrust"  # 81xx/82xx — шариковый упорный
+                        out["btype"] = "ball_thrust"
                     elif a == "9":
-                        out["btype"] = "roller_thrust"  # 9xxx — роликовый упорный
+                        out["btype"] = "roller_thrust"
+                    elif a == "5":
+                        out["btype"] = "roller_spiral"
 
-                # 3.2 ГОСТ 3-значные (208, 304, 113) — шариковый радиальный
+                # 3.2 ГОСТ 3-значные (208, 304, 113)
                 if not out["btype"] and len(num) == 3 and num[0] in "1234":
                     out["btype"] = "ball"
 
-                # 3.3 ГОСТ 4-значные (1xxx..9xxx) — по первой цифре
+                # 3.3 ГОСТ 4-значные (1312, 3614)
                 if not out["btype"] and len(num) == 4 and num[0] != "0":
                     gost_map = {
-                        "1": "ball_spherical",
+                        "1": "ball",  # шариковый радиальный (НЕ сферический)
                         "2": "roller_cyl",
                         "3": "roller_spherical",
-                        "4": "needle",
+                        "4": "roller_cyl",  # 4-значные 4xxx = роликовый; игольчатый — с 5+ цифр
                         "5": "roller_spiral",
                         "6": "ball_angular",
                         "7": "tapered",
@@ -9547,33 +9686,50 @@ def compare_nomen_tnved_code(self,vid_nomen_uuid:str)->list[dict]:
                     }
                     out["btype"] = gost_map.get(num[0], "")
 
-                # 3.4 5+ цифр — срезаем префикс точности (1000908 → 00908 → 908)
+                # 3.4 5+ цифр: срезаем префикс точности (1, 2, 5, 6, 7), потом 3-4 цифры
                 if not out["btype"] and len(num) >= 5:
-                    core = num.lstrip("0123456789"[:1])  # срезаем первую цифру (класс точности)
-                    core = num[1:]
-                    m2 = re.match(r"(\d{3,4})", core)
-                    if m2:
-                        sub = m2.group(1)
-                        if len(sub) == 3 and sub[0] in "1234":
-                            out["btype"] = "ball"
-                        elif len(sub) == 4 and sub[0] in "123456789":
-                            gost_map = {"1": "ball_spherical", "2": "roller_cyl",
-                                        "3": "roller_spherical", "4": "needle",
-                                        "5": "roller_spiral", "6": "ball_angular",
-                                        "7": "tapered", "8": "ball_thrust",
-                                        "9": "roller_thrust"}
-                            out["btype"] = gost_map.get(sub[0], "")
-
-        # ---------- 4) bore (внутренний диаметр) ----------
-        # 4.1 явные габариты 10х26х8, 35x62x14
+                    # первая цифра класса точности — 1, 2, 5, 6, 7
+                    core = num
+                    if core[0] in "12567":
+                        core = core[1:]
+                    # теперь 3–4 цифры; если 4 — тип = первая цифра
+                    if len(core) >= 4:
+                        sub = core[:4]
+                        gost_map = {
+                            "1": "ball", "2": "roller_cyl", "3": "roller_spherical",
+                            "4": "roller_cyl", "5": "roller_spiral", "6": "ball_angular",
+                            "7": "tapered", "8": "ball_thrust", "9": "roller_thrust",
+                        }
+                        out["btype"] = gost_map.get(sub[0], "")
+                    elif len(core) == 3 and core[0] in "1234":
+                        out["btype"] = "ball"
+        # ---------- 5) шарик: диаметр после Ø или просто число ----------
+        if block == "steel_ball":
+            m = re.search(r"[øØ]\s*(\d+(?:[.,]\d+)?)", s)
+            if not m:
+                m = re.search(r"(?<!\d)(\d+(?:[.,]\d+)?)\s*мм", s)
+            if not m:
+                m = re.search(r"(?<!\d)(\d+(?:[.,]\d+)?)(?!\d)", s)
+            if m:
+                out["bore"] = _num(m.group(1))
+            out["btype"] = "ball"
+            return out
+        # ---------- 4) bore ----------
+        # 4.1 явные габариты DхDхD
         m = re.search(r"(\d+)\s*[xх]\s*(\d+)\s*[xх]\s*(\d+)", s)
         if m:
             out["bore"] = int(m.group(1))
         else:
-            # 4.2 из обозначения: последние 2 цифры = код диаметра (00→10, 01→12, 02→15, 03→17, NN→NN*5)
+            # 4.2 из обозначения: для ISO и ГОСТ последние 2 цифры = код диаметра
             m = re.search(r"(?<![\d.])(\d{3,7})(?![\d.])", s)
             if m:
-                dcode = int(m.group(1)[-2:])
+                num = m.group(1)
+                # для 5+ цифр берём хвост: 1000908 → 0908 → 08 → 40
+                if len(num) >= 5:
+                    tail = num[-4:] if len(num) >= 4 else num
+                    dcode = int(tail[-2:])
+                else:
+                    dcode = int(num[-2:])
                 if dcode == 0:
                     out["bore"] = 10
                 elif dcode == 1:
@@ -9583,7 +9739,10 @@ def compare_nomen_tnved_code(self,vid_nomen_uuid:str)->list[dict]:
                 elif dcode == 3:
                     out["bore"] = 17
                 elif dcode >= 4:
-                    out["bore"] = dcode * 5
+                    b = dcode * 5
+                    if b <= 200:  # реалистичный диаметр
+                        out["bore"] = b
+                    # иначе — оставляем пусто, человек проверит
 
         return out
     def parse_paint(name: str, block: str):
@@ -9673,14 +9832,6 @@ def compare_nomen_tnved_code(self,vid_nomen_uuid:str)->list[dict]:
         if not s:
             return None
 
-        def _num(x: str):
-            """'4,2' или '4.2' → 4.2; '4' → 4; кривое → None."""
-            x = x.replace(",", ".")
-            try:
-                f = float(x)
-                return int(f) if f.is_integer() else f
-            except (ValueError, TypeError):
-                return None
 
         def _clean_rod(s):
             """Убирает марки, префиксы, маркеры — оставляет только размер."""
@@ -9727,23 +9878,6 @@ def compare_nomen_tnved_code(self,vid_nomen_uuid:str)->list[dict]:
             s = re.sub(r"\b[а-яё]\b", " ", s)
             return s
 
-        def _find_thickness(s2: str):
-            """Толщина листа: дробное приоритетно, иначе целое 1–30, без марок."""
-            s3 = re.sub(r"\bвт1[-\s]?0\b", " ", s2)
-            s3 = re.sub(r"\bамг\S*\b", " ", s3)
-            s3 = re.sub(r"\bамц\S*\b", " ", s3)
-            s3 = re.sub(r"\bад-?[0-9]*[а-я0-9]*\b", " ", s3)
-            s3 = re.sub(r"\b[0-9]{2}х[0-9]{2}[а-я0-9]*\b", " ", s3)
-            s3 = re.sub(r"\bст[0-9]+[а-я0-9]*\b", " ", s3)
-            s3 = re.sub(r"\b[а-я][0-9]+[а-я0-9]*\b", " ", s3)
-            m = re.search(r"(\d+[.,]\d+)", s3)
-            if m:
-                return _num(m.group(1))
-            for mm in re.finditer(r"\b(\d{1,2})\b", s3):
-                v = int(mm.group(1))
-                if 1 <= v <= 30:
-                    return v
-            return None
 
         # ---------- ГАЙКА / ШПИЛЬКА: только М-размер, DxL не применяем ----------
         if block in ("fastener_nut", "fastener_stud"):
@@ -9959,27 +10093,7 @@ def compare_nomen_tnved_code(self,vid_nomen_uuid:str)->list[dict]:
             res = classify_ex(r.НаименованиеПолное or "", r.Артикул or "")
             if res is None:
                 res = Result("unknown", "unknown", "classify_ex вернул None")
-            elif res.block in ("bearing", "bearing_unit", "steel_ball"):
-                b = parse_bearing(r.НаименованиеПолное, res.block)
-                row["size"] = ""
-                row["kind"] = ""
-                row["medium"] = ""
-                row["polymer"] = ""
-                row["btype"] = b["btype"]
-                row["bore"] = b["bore"] if b["bore"] is not None else ""
 
-            elif res.block in PAINT_BLOCKS:
-                ...
-                row["btype"] = ""
-                row["bore"] = ""
-            elif res.block in SIZE_BLOCKS:
-                ...
-                row["btype"] = ""
-                row["bore"] = ""
-            else:
-                ...
-                row["btype"] = ""
-                row["bore"] = ""
             row = {
                 "uuid": r.uuid,
                 "Артикул": r.Артикул,
@@ -9988,11 +10102,65 @@ def compare_nomen_tnved_code(self,vid_nomen_uuid:str)->list[dict]:
                 "status": res.status,
                 "reason": res.reason,
                 "hits": ", ".join(res.hits) if res.hits else "",
+                "size": "",
+                "kind": "",
+                "medium": "",
+                "polymer": "",
+                "btype": "",
+                "bore": "",
+                "housing_type": "",
             }
-            # ... вилка size / paint — как раньше ...
+
+            # --- подшипники и узлы ---
+            if res.block == "bearing":
+                b = parse_bearing(r.НаименованиеПолное, res.block) or {}
+                row["btype"] = b.get("btype", "") or ""
+                row["bore"] = b.get("bore", "") if b.get("bore") is not None else ""
+
+            # --- сварочные материалы ---
+            elif res.block == "welding":
+                w = parse_welding(r.НаименованиеПолное) or {}
+                row["wtype"] = w.get("wtype", "") or ""
+                row["wmaterial"] = w.get("wmaterial", "") or ""
+                d = w.get("diameter")
+                row["size"] = d if d is not None else ""
+
+            elif res.block == "bearing_unit":
+                h = parse_housing(r.НаименованиеПолное) or ""
+                row["housing_type"] = h
+                b = parse_bearing(r.НаименованиеПолное, res.block) or {}
+                # для узла btype не имеет смысла, bore — внутренний диаметр подшипника — оставляем
+                row["bore"] = b.get("bore", "") if b.get("bore") is not None else ""
+
+            elif res.block == "steel_ball":
+                b = parse_bearing(r.НаименованиеПолное, res.block) or {}
+                row["btype"] = b.get("btype", "") or "ball"
+                row["bore"] = b.get("bore", "") if b.get("bore") is not None else ""
+
+            # --- ЛКМ ---
+            elif res.block in PAINT_BLOCKS:
+                p = parse_paint(r.НаименованиеПолное, res.block) or {}
+                row["kind"] = p.get("kind", "") or ""
+                row["medium"] = p.get("medium", "") or ""
+                row["polymer"] = p.get("polymer", "") or ""
+
+            # --- числовой размер ---
+            elif res.block in SIZE_BLOCKS:
+                sz = parse_size(r.НаименованиеПолное, res.block, r.Артикул or "")
+                row["size"] = sz if sz is not None else ""
+
+            # else: unknown / cable_gland / служебные — всё пусто
+
             out.append(row)
 
-        # ... сортировка, Counter, print ...
+        status_order = {"unknown": 0, "needs_review": 1, "ok": 2}
+        out.sort(key=lambda x: (status_order.get(x["status"], 9), x["block"]))
+
+        from collections import Counter
+        print("[TNVED] Всего строк:", len(out))
+        print("[TNVED] По статусам:", dict(Counter(x["status"] for x in out)))
+        print("[TNVED] По блокам:", dict(Counter(x["block"] for x in out)))
+
         return out
     stats = generate_blocks(data_rez)
 
@@ -10142,12 +10310,13 @@ def backlog_workshop_summary_with_table(self,selected_podr_code):
 
     rez_spis = []
 
+    current_month_str = F.start_end_dates_c(format_out="%Y-%m-%d", vid='m')[0]
     name_etap = self.DICT_RC[selected_podr_code]['etaps_name']
     vids_rab = [_['Вид_работ'] for _ in self.DICT_VID_RABOT.values() if _['Группы_для_отчетов'] == name_etap]
     tabels_secondary_months = set( [_['name_tbl'] for _ in self.DICT_VID_RABOT.values() if _['Группы_для_отчетов'] == name_etap])
     data_tabel = CSQ.custom_request_c(CFG_prj.db_kplan,f"""
         SELECT SUM(normo_smen) as summ_normo_smen FROM plan_tabel_workforce where 
-        month = "{F.start_end_dates_c(format_out="%Y-%m-%d",vid='m')[0]}" and
+        month = "{current_month_str}" and
         vid_rabot in ({CSQ.prepare_list_to_tuple(vids_rab)}) and poki == {CFG_o.place.poki}
         
         ;
@@ -10157,18 +10326,24 @@ def backlog_workshop_summary_with_table(self,selected_podr_code):
     summ_normo_smen = data_tabel['summ_normo_smen']
     summ_ramins = calc_summ_ramins()
 
+    def gen_month_str(date:DT)->str:
+        return F.month_rus_from_date(date,rodit_padej=False)
 
 
-    rez_spis.append({'План н-смен':f'{summ_normo_smen}',
+    rez_spis.append({
+                    'Месяц':f'{gen_month_str(F.now(''))}',
+                    'План н-смен X2':f'{summ_normo_smen*2}',
                      'Остаток н-смен':f'{summ_ramins}',
-                     'Недозагрузка н-смен':f'{round(summ_normo_smen-summ_ramins ,2)}'})
+                     'Недозагрузка н-смен':f'{round(summ_normo_smen*2-summ_ramins ,2)}'})
 
     ADDIT_MONTHS = 2
 
-    for i in range(ADDIT_MONTHS):
+    for i in range(1,ADDIT_MONTHS+1):
         next_month_str = F.start_end_dates_c(F.add_months(F.now(''),i),format_in = '',vid='m',format_out="m_cld_%Y_%m_%d")[0]
         predict_summ_n_sm = calc_predict_summ_n_sm(next_month_str)
-        rez_spis.append({'План н-смен': f'{predict_summ_n_sm}',
+        rez_spis.append({
+            'Месяц': f'{gen_month_str(F.strtodate(next_month_str,"m_cld_%Y_%m_%d"))}',
+            'План н-смен X2': f'{predict_summ_n_sm*2}',
                          'Остаток н-смен': f'',
                          'Недозагрузка н-смен': f'',})
 
@@ -10287,6 +10462,8 @@ def backlog_workshop(self,selected_podr_code):
                    'mass_mastered': round(trdz_mastered * koef),
                    'mass_finished': round(trdz_finished * koef),
                    'mass_remains': round((trdz_base-trdz_finished) * koef),
+            "wtype": "",
+            "wmaterial": "",
                    }
 
             rez_spis.append(row)

@@ -259,8 +259,8 @@ def install_pyqt_event_hook(app: QtWidgets.QApplication, root_widget=None):
     таблиц, чекбоксов, комбобоксов, QLineEdit и QTextEdit.
     Для виджетов ищет внутри root_widget (если None — по всем topLevelWidgets).
     """
-    # if CFG.Config.user_config.is_developer:
-    #     return
+    if CFG.Config.user_config.is_developer:
+        return
     hook = PyQtEventHook(app)
     app.aboutToQuit.connect(hook.close)
     app.installEventFilter(hook)

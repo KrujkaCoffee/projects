@@ -2216,10 +2216,11 @@ class TableContext:
         header.setDragEnabled(enable)  # тащить мышью
         header.sectionMoved.connect(_on_section_moved_wrap)
 
-    def connect_cell_edit(self,fnc_bool,add_data=None,fnc_replace_edit_data=None):
+    def connect_cell_edit(self,fnc_bool: Callable=None,add_data=None,fnc_replace_edit_data: Callable=None,fnc_on_edit_text: Callable=None):
 
         """
         :param fnc_bool: def fnc_edit(t:CQT.TableContext,row_o:CQT.TableRow,name_field:str,new_val:str,old_val:str,addit_data,*args)->bool:
+        :param fnc_on_cell_edit: def fnc_on_cell_edit(t:CQT.TableContext,row:CQT.TableRow,name_field:str,value_new:str,value_old:str,le:CQT.QtWidgets.QLineEdit,addit_data,*args)->bool:
         """
 
         def fnc_bool_wrap(tbl, item:QtWidgets.QTableWidgetItem, add_data, old):
@@ -2228,8 +2229,16 @@ class TableContext:
             new_val = row_o.value(name_field)
             return fnc_bool(self,row_o,name_field,new_val,old,add_data)
 
+        def fnc_on_edit_text_wrap(tbl, item:QtWidgets.QTableWidgetItem,le:QtWidgets.QLineEdit, add_data, old):
+            row_o = self.get_row(item.row())
+            name_field = self.name_by_idx(item.column())
+            new_val = le.text()
+            return fnc_on_edit_text(self,row_o,name_field,new_val,old,le,add_data)
 
-        connect_cell_edit(self.tbl, fnc_bool_wrap, add_data=add_data,check_old_val=True,fnc_replace_edit_data=fnc_replace_edit_data)
+
+        connect_cell_edit(self.tbl, fnc_bool_wrap if fnc_bool else None, add_data=add_data,check_old_val=True,
+                          fnc_replace_edit_data=fnc_replace_edit_data,
+                          fnc_on_edit_text= fnc_on_edit_text_wrap if fnc_on_edit_text else None)
 
     def hide_if_not_dev(self,CFG:bool|Any,forced_text:bool=False):
         is_dev = None
@@ -4205,8 +4214,9 @@ def freeze_mouse_wheel(obj:QtWidgets.QComboBox):
     obj.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
 
 
-def connect_cell_edit(tbl:QtWidgets.QTableWidget,fnc_bool,add_data=None,
-                      check_old_val:bool=False,fnc_replace_edit_data:Callable=None):
+def connect_cell_edit(tbl:QtWidgets.QTableWidget,fnc_bool=None,add_data=None,
+                      check_old_val:bool=False,fnc_replace_edit_data:Callable=None,
+                      fnc_on_edit_text: Callable = None):
     """
     :param tbl: QtWidgets.QTableWidget
     :param fnc_bool: def corr_mk(tbl:QtWidgets.QTableWidget,item:QtWidgets.QTableWidgetItem ,add_data=None)->bool:
@@ -4214,6 +4224,28 @@ def connect_cell_edit(tbl:QtWidgets.QTableWidget,fnc_bool,add_data=None,
     :return:
     """
     mod = 100
+    if fnc_bool is None:
+        fnc_bool = lambda *args, **kwargs: True
+
+    def fnc_on_edit_text_wrapper(item, le):
+        if is_table_updating(tbl):
+            return
+        if item is None or not is_cell_editable(item):
+            return
+        old_text = item.text()  # во время редактирования = значение до правки
+        _set_updating(tbl, True)
+        try:
+            result = fnc_on_edit_text(tbl, item, le, add_data, old_text)
+        finally:
+            _set_updating(tbl, False)
+        if result is False:
+            le.blockSignals(True)
+            try:
+                le.setText(old_text)
+                le.setCursorPosition(len(old_text))
+            finally:
+                le.blockSignals(False)
+
     def _set_updating(tbl, state: bool):
         token_attr = '_cell_edit_update_tokens'
         if state:
@@ -4304,9 +4336,13 @@ def connect_cell_edit(tbl:QtWidgets.QTableWidget,fnc_bool,add_data=None,
 
     if fnc_replace_edit_data:
         cell_delegator = TableHandCellEditDelegator(tbl)
+
         cell_delegator.fnc_replace_text_edit = fnc_replace_edit_data_wrapper
+
         tbl.setItemDelegate(cell_delegator)
 
+    if fnc_on_edit_text:
+        _install_on_edit_text_hook(tbl, fnc_on_edit_text_wrapper)
     # --- защита от двойного подключения ---
 
     prev = getattr(tbl, '_cell_edit_slots', None)
@@ -14601,6 +14637,38 @@ def delete_obj(obj):
         obj = None
     except:
         print(f'delete_obj err')
+
+
+def _install_on_edit_text_hook(tbl, wrapper):
+    inner = tbl.itemDelegate()
+
+    # защита от повторной обёртки
+    if isinstance(inner, _HookedBase) if '_HookedBase' in globals() else False:
+        inner._wrapper = wrapper
+        return
+
+    if inner is None:
+        inner = QtWidgets.QStyledItemDelegate(tbl)
+    Base = type(inner)
+
+    class _Hooked(Base):
+        def createEditor(self, parent, option, index):
+            editor = super().createEditor(parent, option, index)
+            if isinstance(editor, QtWidgets.QLineEdit):
+                editor.textEdited.connect(
+                    lambda _t, e=editor, i=index:
+                        wrapper(tbl.item(i.row(), i.column()), e)
+                )
+            return editor
+
+    hooked = _Hooked(tbl)
+    for k, v in inner.__dict__.items():
+        if k not in hooked.__dict__:
+            setattr(hooked, k, v)
+    hooked._inner = inner          # для возможного «отката»
+    tbl.setItemDelegate(hooked)
+    # ничего не возвращаем — set уже сделан
+
 
 class TableHandCellEditDelegator(QStyledItemDelegate):
     def __init__(self, parent=None):
