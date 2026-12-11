@@ -2500,14 +2500,18 @@ class mywindow(QtWidgets.QMainWindow):
         if vid_stop == 'Завершен':
             CMS.ending_oform_zav_nar(nar_obj, self.glob_otk_kontrol, self.glob_fio, journal_id)
         #==============группировка=====================================
+        group_ok = True
         if group_id:
-            GRM.apply_group_event(int(group_id),int(nom_nar))
+            group_ok = GRM.apply_group_event(int(group_id),int(nom_nar),journal_user=jur_obj.user)
         if composition:
-            GRM.apply_comp_event(composition,int(nom_nar))
+            group_ok = GRM.apply_comp_event(composition,int(nom_nar),journal_user=jur_obj.user) and group_ok
         # ======================================
         self.zapoln_tabl_naryadov()
 
-        CQT.msgbox(f'Наряд успешно {vid_stop}{vid_brak}')
+        if group_ok:
+            CQT.msgbox(f'Наряд успешно {vid_stop}{vid_brak}')
+        else:
+            CQT.msgbox(f'Основной наряд №{nom_nar} {vid_stop}{vid_brak}. Проверьте разбиение группы или раскроя.')
         if self.ui.chk_come_back.isChecked(): # если стоит галочка вернуться обратно то...
             self.clear_naryad_bar()
             self.select_default_tab()

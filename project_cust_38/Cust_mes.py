@@ -6156,9 +6156,34 @@ class Group_nar(_ImportDb):
         self.parce_row_dict(item)
 
     @staticmethod
+    def abstract_assignment(nar, user: str, employees: dict) -> tuple[str, str] | None:
+        employee = employees.get(user)
+        if not employee or employee['Режим'] == 'Абстракт':
+            raise ValueError(f'Наряд №{nar.Пномер}: не определён реальный исполнитель')
+        if user in (nar.ФИО, nar.ФИО2):
+            return None
+
+        department = (employee['Подразделение'] or '').strip()
+        matches = []
+        for field in ('ФИО', 'ФИО2'):
+            assigned = getattr(nar, field)
+            profile = employees.get(assigned)
+            if (department and profile and profile['Режим'] == 'Абстракт'
+                    and (profile['Подразделение'] or '').strip() == department):
+                matches.append((field, assigned))
+        if len(matches) == 1:
+            field, assigned = matches[0]
+            if getattr(nar, 'Фвремя' if field == 'ФИО' else 'Фвремя2') in (None, ''):
+                return field, assigned
+        raise ValueError(f'Наряд №{nar.Пномер}: не найдено однозначное свободное назначение для {user}')
+
+    @staticmethod
     def split_by_group(set_nars_num: set[int], name: str, msg_jur: str, fragment: Fragment_jur) -> bool:  # 27.04.2026
         from collections import namedtuple
         _dict_emploee_full = dict_emploee_full(CFG.Config.project.db_users)
+        if not _dict_emploee_full:
+            CQT.msgbox('Не удалось загрузить список исполнителей')
+            return False
         TimeState = namedtuple('TimeState', 'date,remain')
         worker_breaks_by_period = get_dict_worker_breaks(CFG.Config.user_config.User.ID_ФизЛица)
         end_status = fragment.end_state
@@ -6263,10 +6288,25 @@ class Group_nar(_ImportDb):
 
         dict_new_seconds = dict()
         nars_obj = Naryad_list(set_nars_num)
+        abstract_assignments = {}
         for nar in nars_obj.naryads:
             if nar.Пномер != fragment.parent.nom_nar and nar.is_closed():
                 continue
+            if end_status == 'Завершен':
+                try:
+                    assignment = Group_nar.abstract_assignment(nar, fragment.user, _dict_emploee_full)
+                    if assignment is not None:
+                        jur = Jurnal_nar(CFG.Config.project.db_naryad, nar.Пномер, fragment.user,
+                                         list_dicts_jur=[])
+                        jur.abstract_history(assignment[1], fragment.start_date)
+                        abstract_assignments[nar.Пномер] = assignment
+                except ValueError as err:
+                    CQT.msgbox(str(err))
+                    return False
             dict_new_seconds[nar.Пномер] = nar.Норма_времени
+        if fragment.parent.nom_nar not in dict_new_seconds:
+            CQT.msgbox(f'Не удалось загрузить основной наряд №{fragment.parent.nom_nar}')
+            return False
 
         dict_new_seconds = proportional_fragment(dict_new_seconds, fragment_count_seconds)
         print(f'old_time: {fragment.start_date} - {fragment.end_date}')
@@ -6276,9 +6316,11 @@ class Group_nar(_ImportDb):
         main_nar_is_idle = main_nar.Задание == 'ПРОСТОЙ'
         jur_obj = Jurnal_nar(CFG.Config.project.db_naryad, user=fragment.user, nom_nar=fragment.parent.nom_nar)
         jur_obj.set_selected_fragment(fragment.start_s_num)
-        jur_obj.update_row(_dict_emploee_full, date_time=fragment.end_date,
-                           state=fragment.end_state,
-                           journal_id=fragment.end_s_num, lbl_abstract_text='', is_idle=main_nar_is_idle)
+        if not jur_obj.update_row(_dict_emploee_full, date_time=fragment.end_date,
+                                  state=end_status, journal_id=fragment.end_s_num,
+                                  lbl_abstract_text=fragment.user, is_idle=main_nar_is_idle,
+                                  abstract_assignment=abstract_assignments.get(main_nar.Пномер)):
+            return False
 
         # fragment.save_new_dates()
         print(f'new_time: {fragment.start_date} - {fragment.end_date}')
@@ -6315,14 +6357,16 @@ class Group_nar(_ImportDb):
                 date_time=new_start,
                 primech=msg_jur
             )
+            if not start_row_num:
+                return False
             jur_obj.refresh()
             jur_obj.set_selected_fragment(start_row_num)
             is_idle = nar_obj.Задание == 'ПРОСТОЙ'
-            jurnal_id = jur_obj.add_new_row(_dict_emploee_full, '', new_end, end_status,  # 27.04.2026
+            jurnal_id = jur_obj.add_new_row(_dict_emploee_full, fragment.user, new_end, end_status,  # 27.04.2026
                                        msg_jur,
-                                       is_idle)
+                                       is_idle, abstract_assignment=abstract_assignments.get(nar_obj.Пномер))
             if not jurnal_id:
-                return
+                return False
             previous_start = new_start
             previous_end = new_end
             # if new_end_state.remain:
@@ -6336,9 +6380,10 @@ class Group_nar(_ImportDb):
                     DICT_OPER_NAME = F.deploy_dict_c(CSQ.custom_request_c(CFG.Config.project.db_naryad,
                                                                           f"""SELECT * FROM operacii""", rez_dict=True),
                                                      'name')
-                glob_otk_kontrol = is_otk_nar(nar.Операции, DICT_OPER_NAME)
+                glob_otk_kontrol = is_otk_nar(nar_obj.Операции, DICT_OPER_NAME)
 
                 ending_oform_zav_nar(nar_obj, glob_otk_kontrol, fragment.user,jurnal_id)
+        return True
 
     def remove_nar(self, list_s_num_nar: list):
         self.parent._dele_nar_gr(list_s_num_nar)
@@ -7129,14 +7174,14 @@ class Jurnal_nar():
         self.rows[self.selected_fragment_start_row_obj_nom]['Подытог_нормы'] = 0
 
     def calc_and_set_poditog(self, state: str = None, now: str = None,
-                             is_idle: bool = False):  # 30.05.2025 По задаче (100054819)
+                             is_idle: bool = False, *, nar_obj=None):  # 30.05.2025 По задаче (100054819)
         if state == None:
             return False
         if self.nom_nar == None:
             self.get_tekush_naruad()
         if self.nom_nar == '':
             return None
-        poditog, poditog_norm = self._calc_poditog(state, now)
+        poditog, poditog_norm = self._calc_poditog(state, now, nar_obj)
         # +++ 30.05.2025 По задаче (100054819)
         if is_idle:
             poditog_norm = self.PODITOG_NORM_FOR_IDLE
@@ -7279,7 +7324,7 @@ class Jurnal_nar():
         return start, end
 
     def add_new_row(self, DICT_EMPL_FULL, lbl_abstract_text, date_time=None, state='Начат', primech='',
-                    is_idle=False) -> int:
+                    is_idle=False, *, abstract_assignment=None) -> int:
         if date_time == None:
             date_time = F.now()
         minutes = 0
@@ -7298,6 +7343,8 @@ class Jurnal_nar():
                 return False
 
         if state == 'Приостановлен' or state == 'Завершен':
+            if state == 'Завершен' and abstract_assignment is not None:
+                self.rows.extend(self.abstract_history(abstract_assignment[1], self.selected_fragment_start_date))
             result = self.calc_and_set_poditog(state, date_time, is_idle)
             if result == None or result == False:
                 raise ValueError("Ошибка расчета подытога")
@@ -7321,7 +7368,8 @@ class Jurnal_nar():
                 raise Exception("[Cust_mes.add_new_row] Ошибка при попытке добавить строку")
 
         if state == 'Завершен':
-            self.calc_and_fill_nar_by_zaversh(DICT_EMPL_FULL, lbl_abstract_text)
+            self.calc_and_fill_nar_by_zaversh(DICT_EMPL_FULL, lbl_abstract_text,
+                                              abstract_assignment=abstract_assignment)
         return journal_pk
 
     def refresh(self):  # 02.02.2026
@@ -7343,6 +7391,7 @@ class Jurnal_nar():
             load_erp_file: bytes = None,  # Файл_выгрузки_ЕРП
             load_erp_minutes: float | int = None,  # Минут_выгружено_ЕРП
             base_ERP: int = None,  # base_ERP
+            abstract_assignment: tuple[str, str] | None = None,
     ):
         """
             Обновить строку журнала
@@ -7373,6 +7422,8 @@ class Jurnal_nar():
         update_set = ','.join(f'{k} = ?' for k, v in body.items())
         update_val = list(body.values())
         if date_time and (state == 'Приостановлен' or state == 'Завершен'):
+            if state == 'Завершен' and abstract_assignment is not None:
+                self.rows.extend(self.abstract_history(abstract_assignment[1], self.selected_fragment_start_date))
             result = self.calc_and_set_poditog(state, date_time, is_idle)
             if result == None or result == False:
                 raise ValueError("Ошибка расчета подытога")
@@ -7388,11 +7439,59 @@ class Jurnal_nar():
             print('[Cust_mes.Journal_nar.update_row] Не удалось обновить строку журнала')
             return False
         if date_time and state == 'Завершен':
-            self.calc_and_fill_nar_by_zaversh(DICT_EMPL_FULL, lbl_abstract_text)
+            self.calc_and_fill_nar_by_zaversh(DICT_EMPL_FULL, lbl_abstract_text,
+                                              abstract_assignment=abstract_assignment)
         return True
 
-    def calc_and_fill_nar_by_zaversh(self, DICT_EMPL_FULL, lbl_abstract_text):
+    def abstract_history(self, abstract_fio: str, before: str) -> list[dict]:
+        """Добавить к расчёту ранее поставленные на паузу отрезки абстракта."""
+        sql = '''SELECT "Пномер", "Дата", "Статус", "Подытог", "Номер_наряда", "ФИО"
+                 FROM jurnal WHERE "Номер_наряда" = ? AND "ФИО" = ?
+                 ORDER BY "Дата", "Пномер"'''
+        rows = CSQ.custom_request_c(self.db_nar, sql, list_of_lists_c=[[self.nom_nar, abstract_fio]], rez_dict=True)
+        if not isinstance(rows, list):
+            raise ValueError(f'Наряд №{self.nom_nar}: не удалось прочитать журнал абстракта')
+        if len(rows) % 2:
+            raise ValueError(f'Наряд №{self.nom_nar}: есть незакрытый отрезок абстракта')
+        for start, stop in zip(rows[::2], rows[1::2]):
+            if (start['Статус'] != 'Начат' or stop['Статус'] != 'Приостановлен'
+                    or not (F.strtodate(start['Дата']) < F.strtodate(stop['Дата']) < F.strtodate(before))
+                    or start['Подытог'] is None or stop['Подытог'] is None):
+                raise ValueError(f'Наряд №{self.nom_nar}: неоднозначный журнал абстракта')
+        return [dict(row, ФИО=self.user) for row in rows]
+
+    def calc_and_fill_nar_by_zaversh(self, DICT_EMPL_FULL, lbl_abstract_text, *, abstract_assignment=None):
         fact_vr = self.get_summ_poditog(True)
+
+        if abstract_assignment is not None:
+            field, abstract_fio = abstract_assignment
+            fact_field, other_field = {'ФИО': ('Фвремя', 'ФИО2'), 'ФИО2': ('Фвремя2', 'ФИО')}[field]
+            if self.user != lbl_abstract_text or self.user == abstract_fio or not self.user or fact_vr <= 0:
+                raise ValueError(f'Наряд №{self.nom_nar}: не определены исполнитель или фактическое время')
+
+            # Сначала журнал: если запись наряда не прошла, реальное ФИО останется для повторного расчёта.
+            guard = f'''"Пномер" = ? AND "{field}" = ? AND COALESCE(CAST("{fact_field}" AS TEXT), '') = ''
+                         AND COALESCE("{other_field}", '') <> ?'''
+            params = [self.nom_nar, abstract_fio, self.user]
+            journal_updated = CSQ.custom_request_c(
+                self.db_nar,
+                f'''UPDATE jurnal SET "ФИО" = ? WHERE "Номер_наряда" = ? AND "ФИО" = ? AND "Дата" < ?
+                    AND EXISTS (SELECT 1 FROM naryad WHERE {guard})''',
+                list_of_lists_c=[[self.user, self.nom_nar, abstract_fio, self.selected_fragment_start_date, *params]],
+            )
+            if not journal_updated:
+                raise ValueError(f'Наряд №{self.nom_nar}: не удалось обновить журнал абстракта')
+            updated = CSQ.custom_request_c(
+                self.db_nar,
+                f'''UPDATE naryad SET "{field}" = ?, "{fact_field}" = ? WHERE {guard}
+                    AND NOT EXISTS (SELECT 1 FROM jurnal WHERE "Номер_наряда" = ? AND "ФИО" = ?)
+                    RETURNING "Пномер"''',
+                list_of_lists_c=[self.user, fact_vr, *params, self.nom_nar, abstract_fio],
+                one=True, one_column=True, hat_c=False,
+            )
+            if updated != self.nom_nar:
+                raise ValueError(f'Наряд №{self.nom_nar}: назначение или фактическое время изменилось')
+            return
 
         if DICT_EMPL_FULL[self.user]['Режим'] == 'Абстракт':
             custom_request_c = f'UPDATE jurnal SET ФИО = "{lbl_abstract_text}" WHERE ФИО = "{self.user}" AND Номер_наряда = {self.nom_nar}'

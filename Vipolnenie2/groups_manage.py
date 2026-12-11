@@ -134,30 +134,38 @@ def bnt_nar_remove(self:mywindow):#Убрать наряд
             tbl_edit_gr_groups_click()
 
 
-def apply_comp_event(composition:CMS.Composition,s_num_main_nar:int)->bool:
-    jur = CMS.Jurnal_nar(DTCLS.USER_CONFIG.common_config.db_naryad, s_num_main_nar, DTCLS.USER_CONFIG.User.ФИО,
+def apply_comp_event(composition:CMS.Composition,s_num_main_nar:int, *, journal_user: str = None)->bool:
+    if journal_user is None:
+        journal_user = DTCLS.USER_CONFIG.User.ФИО
+    jur = CMS.Jurnal_nar(DTCLS.USER_CONFIG.common_config.db_naryad, s_num_main_nar, journal_user,
                          blob_pass=True)
     if not jur.rows:
         CQT.msgbox(f'Ошибка чтения журнала')
         return False
-    jur.select_last_fragment()
+    if not jur.select_last_fragment() or jur.fragment is None:
+        CQT.msgbox('Не удалось найти отрезок журнала основного наряда')
+        return False
     set_nar = composition.get_set_nars(set([_['Пномер'] for _ in DTCLS.table_nar]))
     if not CMS.Group_nar.split_by_group(set_nar, composition.name,
                                         f'Автовставка по раскрою.id {composition.id}', jur.fragment):
         return False
     return True
-def apply_group_event(s_num_gr:int,s_num_main_nar:int)->bool:
+def apply_group_event(s_num_gr:int,s_num_main_nar:int, *, journal_user: str = None)->bool:
     DTCLS.gr_groups_nar = CMS.Groups_nar(DTCLS.USER_CONFIG.common_config.db_naryad,DTCLS.app_self,DTCLS.USER_CONFIG.User)
     gr = DTCLS.gr_groups_nar.find_gr(s_num_gr)
     if gr is None:
         CQT.msgbox(f'Ошибка чтения группы')
         return False
-    jur = CMS.Jurnal_nar(DTCLS.USER_CONFIG.common_config.db_naryad, s_num_main_nar, DTCLS.USER_CONFIG.User.ФИО,
+    if journal_user is None:
+        journal_user = DTCLS.USER_CONFIG.User.ФИО
+    jur = CMS.Jurnal_nar(DTCLS.USER_CONFIG.common_config.db_naryad, s_num_main_nar, journal_user,
                          blob_pass=True)
     if not jur.rows:
         CQT.msgbox(f'Ошибка чтения журнала')
         return False
-    jur.select_last_fragment()
+    if not jur.select_last_fragment() or jur.fragment is None:
+        CQT.msgbox('Не удалось найти отрезок журнала основного наряда')
+        return False
     not_finished_nars = gr.load_s_nums_nar()
     if s_num_main_nar not in not_finished_nars:
         not_finished_nars.add(s_num_main_nar)
