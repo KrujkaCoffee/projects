@@ -1812,7 +1812,7 @@ class Info():
             for k, v in template.items()]
 
 
-class CustAttrs():
+class CustAttrs:
     def __init__(self):
         pass
 
@@ -1862,10 +1862,25 @@ class CustAttrs():
     def _gen_new_cust_attr_name(self):
         return f'custattr_{F.get_time_shtamp_c()}'
 
+    def get_master_attr(self) -> tuple[str, _Attribute] | None:
+        masters = [
+            (name, attr)
+            for name, attr in self.get_dict_attrs().items()
+            if getattr(attr.info, 'master_attr', False)
+        ]
+        if len(masters) > 1:
+            raise MasterAttributeConflict(
+                'В шаблоне отмечено несколько мастер-атрибутов. необходимо оставить один'
+            )
+        return masters[0] if masters else None
+    
     def ensure_master_available(self):
-        for name, attr in self.get_dict_attrs().items():
-            if getattr(attr.info, 'master_attr', False):
-                raise MasterAttributeConflict(f'В шаблоне уже выбран мастер атрибут {attr.info.alias or name}')
+        master = self.get_master_attr()
+        if master is not None:
+            name, attr = master
+            raise MasterAttributeConflict(
+                f'В шаблоне уже выбран мастер атрибут {attr.info.alias or name}'
+            )
 
     def add_new_attr(self, data):
         if getattr(data.info, 'master_attr', False):
