@@ -325,9 +325,17 @@ def ______________PKK________________________________():pass
 
 def ______________SETTINGS________________________________():pass
 def download_pkk(nom_file:int)->str|None:
-    rez = CSQ.custom_request_c(DTCLS.db_fiels,
-                               f'''SELECT file_name, file FROM project_cards WHERE s_nom = {nom_file}''',
-                               one=True)
+    query = CSQ.SqlQuery(
+        sqlite=f'''SELECT file_name, file FROM project_cards WHERE s_nom = {nom_file}''',
+        postgres=f'''SELECT file_name, file FROM project_cards WHERE s_nom = {nom_file};''',
+        canBranch=True
+    )
+
+    rez = CSQ.custom_request_c(
+        DTCLS.db_fiels,
+        query,
+        one=True
+    )
     if len(rez) <= 1:
         CQT.msgbox(f'Файл s_num {nom_file} в project_cards не найден')
         return
@@ -336,24 +344,31 @@ def download_pkk(nom_file:int)->str|None:
     file_blob = F.unpack_byte_file(file_blob_compr)
     return F.save_tmp_win_dir_file(file_blob, F.keep_extention_c(file_name))
 
+
 def pre_del_file_pkk(t: CQT.TableContext, lbl: CQT.InteractiveLabelInstance, app_self, i, j, *args):
     row = t.get_row(i)
     row.set_value('Значение', '')
     lbl.set_text('')
 
+
 def del_file_pkk(id:int)->bool:
 
-    linked_kpl = CSQ.custom_request_c(DTCLS.db_kplan,
-                                      f'''SELECT "НомПл", "ПКК" FROM пл_оуп WHERE "ПКК" = ?''',
-                                      rez_dict=True, list_of_lists_c=[[id]])
+    linked_kpl = CSQ.custom_request_c(
+        DTCLS.db_kplan,
+        f'''SELECT "НомПл", "ПКК" FROM пл_оуп WHERE "ПКК" = ?''',
+        rez_dict=True,
+        list_of_lists_c=[[id]]
+    )
     if linked_kpl is None or isinstance(linked_kpl, bool) and not linked_kpl:
         return False
 
     if len(linked_kpl) < 2:
-        rez = CSQ.custom_request_c(DTCLS.db_fiels,
-                                   f'''DELETE FROM project_cards WHERE
-                                                        s_nom = {id}''')
-
+        query = CSQ.SqlQuery(
+            sqlite=f'''DELETE FROM project_cards WHERE s_nom = {id}''',
+            postgres=f'''DELETE FROM project_cards WHERE s_nom = {id}''',
+            canBranch=True
+        )
+        rez = CSQ.custom_request_c(DTCLS.db_fiels, query)
     return True
 
 def show_file_pkk(t: CQT.TableContext, lbl: CQT.InteractiveLabelInstance, app_self, i, j, *args):
@@ -403,18 +418,35 @@ def upload_pkk(link:str)->int|None:
     print(f'size {size}')
 
     def get_id(size, hash) -> int:
-        id_file = CSQ.custom_request_c(DTCLS.db_fiels,
-                                       f'''SELECT s_nom FROM project_cards WHERE size = {size} AND hash = "{hash}"''',
-                                       one_column=True, one=True, hat_c=False)
-        return id_file
+        query = CSQ.SqlQuery(
+            sqlite=f'''SELECT s_nom FROM project_cards WHERE size = {size} AND hash = "{hash}"''',
+            postgres=f'''SELECT s_nom FROM project_cards WHERE "size" = {size} AND "hash" = '{hash}';''',
+            canBranch=True
+        )
+        return CSQ.custom_request_c(
+            DTCLS.db_fiels,
+            query,
+            one_column=True,
+            one=True,
+            hat_c=False
+        )
 
     id_file = get_id(size, hash)
     name = link.split(F.sep())[-1]
     if not id_file:
-        CSQ.custom_request_c(DTCLS.db_fiels,
-                             """INSERT INTO  project_cards(file_name,size,hash,file) VALUES (?,?,?,?);""",
-                             list_of_lists_c=[[name, size, hash, file_founding]])
-        id_file = get_id(size, hash)
+        query = CSQ.SqlQuery(
+            sqlite="""INSERT INTO  project_cards(file_name,size,hash,file) VALUES (?,?,?,?) RETURNING s_nom;""",
+            postgres="""INSERT INTO project_cards(file_name,"size","hash","file") VALUES (%s,%s,%s,%s) RETURNING s_nom;""",
+            canBranch=True
+        )
+        id_file = CSQ.custom_request_c(
+            DTCLS.db_fiels,
+            query,
+            list_of_lists_c=[[name, size, hash, file_founding]],
+            one_column=True,
+            one=True,hat_c=False
+        )
+        # id_file = get_id(size, hash)
     return id_file
 
 def add_file_pkk(row: CQT.TableRow, lbl: CQT.InteractiveLabelInstance, app_self, i, j,
@@ -440,17 +472,32 @@ def add_file_pkk(row: CQT.TableRow, lbl: CQT.InteractiveLabelInstance, app_self,
     print(f'size {size}')
 
     def get_id(size, hash) -> int:
-        id_file = CSQ.custom_request_c(DTCLS.db_fiels,
-                                       f'''SELECT s_nom FROM project_cards WHERE size = ? AND hash = ?''',
-                                       one_column=True, one=True, hat_c=False, list_of_lists_c=[size, hash])
+        query = CSQ.SqlQuery(
+            sqlite=f'''SELECT s_nom FROM project_cards WHERE size = {size} AND hash = "{hash}"''',
+            postgres=f'''SELECT s_nom FROM project_cards WHERE "size" = {size} AND "hash" = '{hash}';''',
+            canBranch=True
+        )
+        id_file = CSQ.custom_request_c(
+            DTCLS.db_fiels,
+            query,
+            one_column=True,
+            one=True,
+            hat_c=False
+        )
         return id_file
 
     id_file = get_id(size, hash)
     name = file_path.split(F.sep())[-1]
     if not id_file:
+        query = CSQ.SqlQuery(
+            sqlite="""INSERT INTO  project_cards(file_name,size,hash,file) VALUES (?,?,?,?);""",
+            postgres="""INSERT INTO project_cards(file_name,"size","hash","file") VALUES (%s,%s,%s,%s);""",
+            canBranch=True
+        )
         CSQ.custom_request_c(DTCLS.db_fiels,
-                             """INSERT INTO  project_cards(file_name,size,hash,file) VALUES (?,?,?,?);""",
+                             query,
                              list_of_lists_c=[[name, size, hash, file_founding]])
+
         id_file = get_id(size, hash)
 
     if update_db:
@@ -1556,6 +1603,8 @@ def btn_pl_ok_add_poz_click(self, *args):
 
         poz = CMS.Pozition(pnom,DTCLS.db_kplan,DTCLS.bd_naryad,DTCLS.db_resxml,DTCLS.db_users,DTCLS.app_self)
         data_oup = None
+        link = None
+
         if podr == 'пл_оуп':
             poz.load_kpl_table('пл_оуп')
             data_oup = poz.dict_tables['пл_оуп']
@@ -1570,7 +1619,6 @@ def btn_pl_ok_add_poz_click(self, *args):
                     return False, None
                 new_val_dict['пл_оуп.Пномер_ЗП'] = str(s_num_zp)
 
-            link = None
             if not F.is_numeric(new_val_dict['пл_оуп.ПКК']):
                 link = copy.copy(new_val_dict['пл_оуп.ПКК'])
                 pkk_id = 0
@@ -3375,7 +3423,7 @@ def select_block():
 @CQT.onerror
 def clck_tbl_preview(self, tbl):
     self.current_kpl_table = 'tbl_preview'
-    CQT.summ_selct_tbl(self, tbl)
+    CQT.summ_selct_tbl(self, tbl, show_row_count=True, text_color=None)
     if DTCLS.MOUSE_MOVING_BLOCK_GANT:
         GPL.mouse_moving_stop()
     else:
@@ -7527,7 +7575,7 @@ def chk_autorepeat_update_fact(self: mywindow):
 def clck_tbl_kal_pl_tbl(self:mywindow, *args):
     self.current_kpl_table = 'tbl_preview'
     tbl = self.ui.tbl_kal_pl
-    CQT.summ_selct_tbl(self, tbl)
+    CQT.summ_selct_tbl(self, tbl, show_row_count=True, text_color=None)
     select_row(self)
     if not self.ui.fr_tree_fields.isHidden():
         GPL.load_fields_for_tree(self)
@@ -7538,7 +7586,7 @@ def clck_tbl_kal_pl_tbl(self:mywindow, *args):
 
 @CQT.onerror
 def clck_tbl_pl_gaf(self:mywindow, tbl:QtWidgets.QTableWidget):
-    CQT.summ_selct_tbl(self, tbl)
+    CQT.summ_selct_tbl(self, tbl, show_row_count=True, text_color=None)
     if is_local_gant_hidden(self):
         return
     nf_id_kpl = CQT.num_col_by_name_c(tbl,'_id_poz')

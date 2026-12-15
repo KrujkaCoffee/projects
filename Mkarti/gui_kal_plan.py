@@ -115,7 +115,7 @@ def load_info_select_block(self:mywindow,g_handler:KPL.Gant_handler,clear=False,
         return val  # если формат не распознан
 
     if clear:
-        CQT.statusbar_text(self, '')
+        CQT.statusbar_text(self, self.glob_kpl_summ_selct_tbl, text_color=None)
         g_handler.t.tbl.setToolTip('')
         if not mouse_move_mode:
             g_handler.t.set_cursor(CQT.Cursors.simple.get())
@@ -181,7 +181,7 @@ def load_info_select_block(self:mywindow,g_handler:KPL.Gant_handler,clear=False,
     if power_aplyed:
         result_data.append(power_aplyed)
     result_txt = '    |    '.join(result_data)
-    CQT.statusbar_text(self, result_txt)
+    CQT.statusbar_text(self, result_txt, text_color=None)
 
 def mouse_moving_stop():
     g_handler = KPL.Gant_handler()

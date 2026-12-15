@@ -6756,9 +6756,60 @@ SELECT
         factory_set = CMS.FactorySets(id_mk)
         tbl_aliases, aliases = factory_set.template_select_aliases()
 
+        def add_sequence(text: str, step: int) -> str:
+            """
+            Ищет справа налево последнюю последовательность цифр (целое число),
+            прибавляет к ней step и возвращает строку с заменой.
+            Лидирующие нули сохраняются, если длина результата не превышает
+            длину исходного числа (например, "04" + 2 -> "06", "04" + 10 -> "14").
+            Точка НЕ считается частью числа (3.2 -> ищется только "2").
+
+            Примеры:
+                add_sequence("ПН-01И02", 2)  -> "ПН-01И04"
+                add_sequence("ПН-01И2", 2)   -> "ПН-01И4"
+                add_sequence("33", 2)        -> "35"
+                add_sequence("FE3.2", 2)     -> "FE3.4"
+            """
+            # Ищем справа налево последнюю непрерывную последовательность цифр
+            i = len(text) - 1
+            # пропускаем всё, что не цифра
+            while i >= 0 and not text[i].isdigit():
+                i -= 1
+            if i < 0:
+                return text  # чисел нет
+
+            end = i + 1
+            # идём влево, пока цифры
+            while i >= 0 and text[i].isdigit():
+                i -= 1
+            start = i + 1
+
+            num_str = text[start:end]
+            old_len = len(num_str)
+            new_num = int(num_str) + step
+            new_str = str(new_num)
+
+            # Сохраняем ширину с лидирующими нулями, если результат помещается
+            if len(new_str) < old_len:
+                new_str = new_str.zfill(old_len)
+
+            return text[:start] + new_str + text[end:]
+        def fnc_on_edit_text(t:CQT.TableContext,row:CQT.TableRow,
+                             name_field:str,value_new:str,value_old:str,le:CQT.QtWidgets.QLineEdit,addit_data,*args)->bool:
+
+            with CQT.table_updating(t.tbl):
+                for row_iter in t.rows():
+                    delta = row_iter.i - row.i
+                    if delta>0:
+                        row_iter.set_value(name_field,add_sequence(value_new,delta))
+
+            return True
+
+
         def fnc_oform_tbl(tbl:CQT.QtWidgets.QTableWidget):
             t_aliases = CQT.TableContext(tbl)
             t_aliases.set_editable('alias')
+            t_aliases.connect_cell_edit(  fnc_on_edit_text =fnc_on_edit_text)
 
         def fnc_validate(t:CQT.TableContext):
             dict_rez = dict()
