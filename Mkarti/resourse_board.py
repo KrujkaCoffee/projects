@@ -835,6 +835,7 @@ class mywindow_res(QtWidgets.QDialog):  # диалоговое окно
         self.ui3.btn_compare_res.clicked.connect(self.show_hide_list_old_res)
         self.ui3.btn_show_options_upload_erp.clicked.connect(self.show_options_upload)
         self.ui3.btn_show_options_upload_erp.setEnabled(possible_upload_ERP)
+        self._upload_options_connection = None
         self.ui3.tbl_list_res.doubleClicked.connect(self.select_res_compare)
         self.showMaximized()
         self.dragPos = QtCore.QPoint()
@@ -1132,19 +1133,25 @@ class mywindow_res(QtWidgets.QDialog):  # диалоговое окно
         self.ui3.fr_res2.setHidden(True)
         self.ui3.fr_options_upload.setHidden(False)
         self.ui3.fr_list_res.setHidden(True)
-        start_date =F.now()
-        if not self.res_obj.is_tkp and F.is_date(self.res_obj.poz.max_date,"%d.%m.%Y"):
-            start_date = F.datetostr(F.strtodate(self.res_obj.poz.max_date,"%d.%m.%Y" ))
-        date_end = F.date_add_days(start_date,28)
 
+        auto_end_date = USRCNF.Config.place.poki == 1
+
+        def default_end_date(start):
+            if auto_end_date:
+                return F.date_add_period(start, vid='m', count=6)
+            if not self.res_obj.is_tkp and F.is_date(self.res_obj.poz.max_date, "%d.%m.%Y"):
+                start = F.datetostr(F.strtodate(self.res_obj.poz.max_date, "%d.%m.%Y"))
+            return F.date_add_days(start, 28)
+
+        start_date = F.now()
         name_res = self.res_obj.name_res_for_ERP
         if USRCNF.Config.user_config.is_developer:
             name_res = self.res_obj.name_res_for_ERP + "_test"
         headers = [['Параметр',"Значение",'Действие','Создать'],
                    ['Наименование ресурсной',name_res,'',''],
                    ['Код ресурсной', '', '', ''],
-                   ['НачалоДействия ресурсной',F.now(),'',''],
-                   ['КонецДействия ресурсной', date_end,'',''],
+                   ['НачалоДействия ресурсной', start_date, '', ''],
+                   ['КонецДействия ресурсной', default_end_date(start_date), '', ''],
                    ['ОсновноеИзделиеНоменклатура','','',''],
                    ['ОсновноеИзделиеАртикул', '', '', ''],
                    ['ОсновноеИзделиеКод','','',''],
@@ -1167,7 +1174,12 @@ class mywindow_res(QtWidgets.QDialog):  # диалоговое окно
                         break
             return row,col
 
-        CQT.fill_wtabl(headers ,self.ui3.tbl_options_for_erp,{"Значение"},800,height_row=24,auto_type=False,min_width_col=200,styleSheet=CQT.ERP_CSS)
+        table = self.ui3.tbl_options_for_erp
+        if self._upload_options_connection is not None:
+            table.cellChanged.disconnect(self._upload_options_connection)
+            self._upload_options_connection = None
+        CQT.fill_wtabl(headers, table, {"Значение"}, 800, height_row=24, auto_type=False,
+                       min_width_col=200, styleSheet=CQT.ERP_CSS)
 
         CQT.set_cell_editable(self.ui3.tbl_options_for_erp, *coord('ОсновноеИзделиеНоменклатура',"Значение") ,False)
         CQT.set_cell_editable(self.ui3.tbl_options_for_erp, *coord('Код ресурсной', "Значение"), False)
@@ -1177,21 +1189,29 @@ class mywindow_res(QtWidgets.QDialog):  # диалоговое окно
         CQT.set_cell_editable(self.ui3.tbl_options_for_erp, *coord('ГруппаКод',"Создать"), False)
         CQT.set_cell_editable(self.ui3.tbl_options_for_erp, *coord('ГруппаКод',"Значение"), False)
 
-        def edit_art():
-            row = self.ui3.tbl_options_for_erp.currentRow()
-            col = self.ui3.tbl_options_for_erp.currentColumn()
+        @CQT.onerror
+        def on_option_changed(row, col):
+            nonlocal start_date
+            if auto_end_date and (row, col) == coord('НачалоДействия ресурсной', 'Значение'):
+                value = table.item(row, col).text()
+                if value == start_date:
+                    return
+                start_date = value
+                if F.is_date(value):
+                    table.item(*coord('КонецДействия ресурсной', 'Значение')).setText(default_end_date(value))
+                return
+
             if (row, col) == coord('ОсновноеИзделиеАртикул','Создать'):
-                art = self.ui3.tbl_options_for_erp.item(*(row, col)).text()
+                art = table.item(row, col).text()
                 if art.strip() == '':
                     text_art = ''
                 else:
                     text_art = 'Металлическая арматура для компенсатора ' + art
-                self.ui3.tbl_options_for_erp.item(*coord('ОсновноеИзделиеНоменклатура','Создать')).setText(text_art)
+                table.item(*coord('ОсновноеИзделиеНоменклатура','Создать')).setText(text_art)
 
             if (row, col) == coord('Наименование ресурсной','Значение'):
-                self.ui3.tbl_options_for_erp.item(*coord('Наименование ресурсной','Создать')).setText('')
+                table.item(*coord('Наименование ресурсной','Создать')).setText('')
 
-        self.ui3.tbl_options_for_erp.cellChanged.connect(edit_art)
         str_НомерВидаНоменДляСозданияРесЕРП = self.myparent.Data_plan.DICT_VID_PO_NAPR[self.res_obj.вид_по_напр]['НомерВидаНоменДляСозданияРесЕРП']
 
         dict_ordered_type_refs = None
@@ -1485,6 +1505,8 @@ class mywindow_res(QtWidgets.QDialog):  # диалоговое окно
             CQT.set_cell_editable(self.ui3.tbl_options_for_erp, *coord('ОсновноеИзделиеАртикул', "Создать"), True)
             CQT.add_btn(self.ui3.tbl_options_for_erp, *coord('ОсновноеИзделиеАртикул', 'Действие'),
                         'Создать номенклатуру ->', conn_func_checked_row_col=create_nomen, self=self)
+
+        self._upload_options_connection = table.cellChanged.connect(on_option_changed)
 
     @CQT.onerror
     def send_to_ERP(self, *args):
