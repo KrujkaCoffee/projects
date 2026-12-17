@@ -98,12 +98,15 @@ def load_info_select_block(self:mywindow,g_handler:KPL.Gant_handler,clear=False,
                 (row_for_border,united_right_block_idx),repaint_by_row=True)
     def calc_work_days(dt_start:datetime.datetime,dt_end:datetime.datetime)->int:
         cnt = 0
-        for dt,date_o in DTCLS.DICT_CLD.items():
+        for dt, date_o in DTCLS.DICT_CLD.items():
             if dt_start <= dt <= dt_end:
+                day = g_handler.poz_gant.dict_days.get(dt)
+                if day is not None:
+                    if day.custom_weekend:
+                        continue
+                    date_o = day.day_cld
                 if not date_o.is_holyday:
                     cnt += 1
-                if dt_end< dt:
-                    break
         return cnt
 
     def format_date(val: str) -> str:

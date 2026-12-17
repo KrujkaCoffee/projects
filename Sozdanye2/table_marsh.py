@@ -236,43 +236,110 @@ def fill_tbl_select_marsh(self:mywindow, *args):
         self.ui.cmb_vid_inf_marsh.setCurrentText('Количество')
 
     def create_dict_of_marsh(self):
-        spis_dse = CQT.list_from_wtabl_c(self.ui.tbl_dse, hat_c=True, rez_dict=True, only_visible=False)
-        dict_dse = dict()
 
-        for i, item in enumerate(spis_dse):
-            if self.ui.tbl_dse.isRowHidden(i):
+        class SimpClsDict(F._SimpMeta):
+            crn_check_dse: str
+            crn_name: str
+            crn_designation: str
+            crn_in_work_qty: str
+            crn_level: str
+            crn_quantity: str
+            crn_mastered_qty: str
+            crn_closed_qty: str
+            crn_operation_no: str
+            crn_operation_code: str
+            crn_operation: str
+            crn_mass_m1_m2_m3: str
+            crn_link: str
+            crn_id: str
+            crn_note: str
+            crn_purchased_components: str
+            crn_setup_time: str
+            crn_unit_time: str
+            crn_work_center: str
+            crn_work_center_name: str
+            crn_equipment: str
+            crn_profession: str
+            crn_work_type: str
+            crn_stage: str
+            crn_design_revision: str
+            crn_koid: str
+            crn_documents: str
+            crn_transitions: str
+
+            DICT_ALIASES = {
+                "crn_check_dse": "crn_check_dse",
+                "crn_name": "crn_name",
+                "crn_designation": "crn_designation",
+                "crn_in_work_qty": "crn_in_work_qty",
+                "crn_level": "crn_level",
+                "crn_quantity": "crn_quantity",
+                "crn_mastered_qty": "crn_mastered_qty",
+                "crn_closed_qty": "crn_closed_qty",
+                "crn_operation_no": "crn_operation_no",
+                "crn_operation_code": "crn_operation_code",
+                "crn_operation": "crn_operation",
+                "crn_mass_m1_m2_m3": "crn_mass_m1_m2_m3",
+                "crn_link": "crn_link",
+                "crn_id": "crn_id",
+                "crn_note": "crn_note",
+                "crn_purchased_components": "crn_purchased_components",
+                "crn_setup_time": "crn_setup_time",
+                "crn_unit_time": "crn_unit_time",
+                "crn_work_center": "crn_work_center",
+                "crn_work_center_name": "crn_work_center_name",
+                "crn_equipment": "crn_equipment",
+                "crn_profession": "crn_profession",
+                "crn_work_type": "crn_work_type",
+                "crn_stage": "crn_stage",
+                "crn_design_revision": "crn_design_revision",
+                "crn_koid": "crn_koid",
+                "crn_documents": "crn_documents",
+                "crn_transitions": "crn_transitions",
+            }
+
+        t = CQT.TableContext(self.ui.tbl_dse)
+        dict_dse = dict()
+        for row in t.rows():
+
+            if row.is_hidden():
                 continue
-            name = item['Обозначение'].strip() + " " + item['Наименование'].strip()
-            id = item['ID']
-            mat = item['Масса/М1,М2,М3']
-            oper = item['Операция']
-            nom_oper = item['Ном_оп']
-            kol_vo = '/'.join([item['Количество,шт.'], item['Освоено,шт.'], item['Закрыто,шт.']])
-            rc = item['РЦ']
-            rc_name = item['РЦ_имя']
-            pki = item['ПКИ']
-            level = item['Уровень']
-            time = round(F.valm(item['Тпз']) + F.valm(item['Тшт']),2)
+            name = row.value(SimpClsDict.crn_designation).strip() + " " + row.value(SimpClsDict.crn_name).strip()
+            id = row.value(SimpClsDict.crn_id)
+            mat = row.value(SimpClsDict.crn_mass_m1_m2_m3)
+            oper = row.value(SimpClsDict.crn_operation)
+            nom_oper = row.value(SimpClsDict.crn_operation_no)
+            kol_vo = '/'.join([row.value(SimpClsDict.crn_quantity), row.value(SimpClsDict.crn_mastered_qty), row.value(SimpClsDict.crn_closed_qty)])
+            rc = row.value(SimpClsDict.crn_work_center)
+            rc_name = row.value(SimpClsDict.crn_work_center_name)
+            pki = row.value(SimpClsDict.crn_purchased_components)
+            quantity = row.value(SimpClsDict.crn_quantity)
+            level = row.value(SimpClsDict.crn_level)
+            time = round(F.valm(row.value(SimpClsDict.crn_setup_time)) + F.valm(row.value(SimpClsDict.crn_unit_time)),2)
             parent = ''
             tmp_lvl = int(level)
-            dostup_prof = self.DICT_ETAPI[item['Операция']]
-            for j in range(i,len(spis_dse)):
-                if tmp_lvl > int(spis_dse[j]['Уровень']):
-                    parent = f"{spis_dse[j]['ID']}_{spis_dse[j]['Обозначение'].strip()} {spis_dse[j]['Наименование'].strip()}"
+            dostup_prof = self.DICT_ETAPI[row.value(SimpClsDict.crn_operation)]
+
+            for row_sub in t.rows():
+                if row_sub.i <= row.i:
+                    continue
+                if tmp_lvl > int(row_sub.value(SimpClsDict.crn_level)):
+                    parent = f"{row_sub.value(SimpClsDict.crn_id)}_{row_sub.value(SimpClsDict.crn_designation).strip()} {row_sub.value(SimpClsDict.crn_name).strip()}"
                     break
 
+
             if id not in dict_dse:
-                dict_dse[id] = {'level':level,'name': name, 'id': id, 'mat': mat, 'kolvo': item['Количество,шт.'], 'pki': pki,
+                dict_dse[id] = {'level':level,'name': name, 'id': id, 'mat': mat, 'kolvo': quantity, 'pki': pki,
                                 'mar': [], 'parent':parent}
             dict_for_rc = {'Операция': oper, 'Номер операции': nom_oper, 'Количество': kol_vo, 'РЦ': rc,
-                           'Имя РЦ': rc_name, 'nom_strok': i, 'Время,мин.':time, 'Операция_время,мин.':f'{oper}_{time}','Допустимые проф.':dostup_prof}
+                           'Имя РЦ': rc_name, 'nom_strok': row.i, 'Время,мин.':time, 'Операция_время,мин.':f'{oper}_{time}','Допустимые проф.':dostup_prof}
             dict_dse[id]['mar'].append(dict_for_rc)
         return dict_dse
 
     @CQT.onerror
-    def oforml_tbl_marsh(self:mywindow, list_of_lists, *args):
+    def oforml_tbl_marsh(self:mywindow, list_of_lists,aliases, *args):
         tbl_marsh = self.ui.tbl_select_marsh
-        CQT.fill_wtabl(list_of_lists, tbl_marsh, auto_type=False, height_row=20, set_editeble_col_nomera={})
+        CQT.fill_wtabl(list_of_lists, tbl_marsh, auto_type=False, height_row=20, set_editeble_col_nomera={},aliases_header=aliases)
         CMS.fill_filtr_c(self, self.ui.tbl_select_marsh_filtr, self.ui.tbl_select_marsh, '', True)
         CMS.update_width_filtr(self.ui.tbl_select_marsh, self.ui.tbl_select_marsh_filtr)
         # list_marsh = CQT.list_from_wtabl_c(tbl_marsh, hat_c=True)
@@ -335,11 +402,41 @@ def fill_tbl_select_marsh(self:mywindow, *args):
         for j in range(len(list_rc_new[0])):
             rez[i].append(list_rc_new[i][j])
 
+    def uniquify_with_map(lst):
+        """
+        Идёт по списку, находит повторяющиеся значения.
+        Первое вхождение остаётся без изменений,
+        второе получает суффикс _2, третье — _3 и т.д.
+
+        Возвращает:
+            new_list — новый список с уникальными значениями
+            mapping  — словарь {новое_значение: старое_значение}
+        """
+        seen = {}
+        new_list = []
+        mapping = {}
+
+        for item in lst:
+            count = seen.get(item, 0) + 1
+            seen[item] = count
+
+            if count == 1:
+                new_list.append(item)
+            else:
+                new_item = f"{item}_{count}"
+                new_item_text = f"{item}({count})"
+                new_list.append(new_item)
+                mapping[new_item] = new_item_text
+
+        return new_list, mapping
+
     body = rez[1:]
     body = sorted(body, key=lambda x: x[0])
     for j in range(len(rez[0]) - 1, 2, -1):
         body = sorted(body, key=lambda x: x[j])
-    rez = [rez[0]]
+
+    rez_uniq, aliases = uniquify_with_map(rez[0])
+    rez = [rez_uniq]
     for item in body:
         rez.append(item)
 
@@ -348,7 +445,7 @@ def fill_tbl_select_marsh(self:mywindow, *args):
             if rez[i][j] != '':
                 rez[i][j] = get_dict_from_tbl_marsh(self,i, j, rez, self.ui.cmb_vid_inf_marsh.currentText())
 
-    oforml_tbl_marsh(self, rez)
+    oforml_tbl_marsh(self, rez,aliases)
 
 
 @CQT.onerror
@@ -380,7 +477,7 @@ def select_dse_po_marsh(self, *args):
 @CQT.onerror
 def apply_filtr_on_tbl_filtr_dse(self,text):
     tblf = self.ui.tbl_filtr_dse
-    nk_imaop = CQT.num_col_by_name_c(tblf, 'ID')
+    nk_imaop = CQT.num_col_by_name_c(tblf, 'crn_id')
     tblf.item(0, nk_imaop).setText(text)
     CMS.apply_filtr_c(self, tblf, self.ui.tbl_dse)
     fill_tbl_select_marsh(self)
@@ -389,7 +486,7 @@ def apply_filtr_on_tbl_filtr_dse(self,text):
 def bold_in_marsh_selected_dse(self):
     tbl_dse = self.ui.tbl_dse
     list_dse = CQT.list_from_wtabl_c(tbl_dse, hat_c=True)
-    nk_check = F.num_col_by_name_in_hat_c(list_dse, 'Чек')
+    nk_check = F.num_col_by_name_in_hat_c(list_dse, 'crn_check_dse')
     list_marsh = CQT.list_from_wtabl_c(self.ui.tbl_select_marsh, hat_c=True)
     nk_id = F.num_col_by_name_in_hat_c(list_marsh, 'id')
     for i in range(1, len(list_marsh)):
@@ -416,7 +513,7 @@ def tbl_select_marsh_dblclk(self):
         id = tbl.item(r, nk_id).text()
         tbl_dse = self.ui.tbl_dse
 
-        nk_nom_id = CQT.num_col_by_name_c(tbl_dse, 'ID')
+        nk_nom_id = CQT.num_col_by_name_c(tbl_dse, 'crn_id')
         for i in range(tbl_dse.rowCount()):
             if tbl_dse.item(i, nk_nom_id).text() == id:
                 CQT.select_cell(tbl_dse, i, 1)
@@ -430,8 +527,8 @@ def tbl_select_marsh_dblclk(self):
     nk_id = CQT.num_col_by_name_c(tbl, 'id')
     id = tbl.item(r, nk_id).text()
     tbl_dse = self.ui.tbl_dse
-    nk_nom_oper = CQT.num_col_by_name_c(tbl_dse, 'Ном_оп')
-    nk_nom_id = CQT.num_col_by_name_c(tbl_dse, 'ID')
+    nk_nom_oper = CQT.num_col_by_name_c(tbl_dse, 'crn_operation_no')
+    nk_nom_id = CQT.num_col_by_name_c(tbl_dse, 'crn_id')
     for i in range(tbl_dse.rowCount()):
         if tbl_dse.item(i, nk_nom_oper).text() == nom_oper and tbl_dse.item(i, nk_nom_id).text() == id:
             self.select_dse(0, i)

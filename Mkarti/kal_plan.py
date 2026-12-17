@@ -1520,7 +1520,7 @@ def btn_pl_ok_add_poz_click(self, *args):
             tbl = self.ui.tbl_kal_pl
             with CQT.table_updating(tbl):
                 t = CQT.TableContext(tbl)
-                row = t.find_row({'plan.Пномер':pnom},True)
+                row = t.find_row({'plan.Пномер': str(pnom)}, True)
                 if row is None:
                     return
                 for field in delta_dict.keys():
@@ -3489,6 +3489,10 @@ def save_val_chk_link_gant_blocks(*args):
 
 @CQT.onerror
 def oforml_gant_manage():
+    day_button = DTCLS.app_self.ui.btn_plan_day_edit_set_weekend
+    day_button.setText('Дни')
+    day_button.setMaximumWidth(day_button.sizeHint().width())
+    day_button.setToolTip('Назначить рабочий день или выходной для КПЛ. Shift — вернуть по календарю')
     chk_link_blocks:CQT.QtWidgets.QCheckBox = DTCLS.app_self.ui.chk_link_gant_blocks
     chk_link_blocks.setText(CEMOJ.EmojiMain.ОборудованиеИнструменты.link.symbol)
     chk_link_blocks.blockSignals(True)
@@ -3541,6 +3545,7 @@ def update_local_graf(update=False,pnom:int = 0,fill_gant=True,
         gant_o.oforml_table(self,self.ui.tbl_preview)
         oforml_gant_manage()
         connect_context_blocks()
+    return gant_o
 
 
 def _____________________etc_________________________():pass
@@ -6121,13 +6126,22 @@ def send_date_kompl_into_ERP(self:mywindow):
             date_kompl = F.datetostr(max_date,"%Y-%m-%d")
             postfix = f"\n(МАХ дата из всех поз. по кэ в 1С {current_part_zp})"
         else:
-            date_kompl = CSQ.custom_request_c(self.db_kplan, f"""SELECT 
-            MAX(пл_компл."ПДата_зав_комплект_упаковки") FROM пл_компл INNER JOIN  
-             INNER JOIN пл_оуп ON пл_оуп."НомПл" = пл_компл."НомПл" 
-            INNER JOIN знпр ON пл_оуп."Пномер_ЗП" = знпр.s_num 
-            WHERE знпр."Ref_Key_py" = ?;""", rez_dict=False, one_column=True,
-                                                 hat_c=False, list_of_lists_c=[Ref_Key_py])
-            date_kompl= date_kompl[0]
+            dates = CSQ.custom_request_c(
+                self.db_kplan,
+                """SELECT MAX(пл_компл."ПДата_зав_комплект_упаковки")
+                   FROM пл_компл
+                   INNER JOIN пл_оуп ON пл_оуп."НомПл" = пл_компл."НомПл"
+                   INNER JOIN знпр ON пл_оуп."Пномер_ЗП" = знпр.s_num
+                   WHERE знпр."Ref_Key_py" = ?""",
+                one_column=True, hat_c=False, list_of_lists_c=[Ref_Key_py]
+            )
+            if not dates:
+                CQT.msgbox('Не удалось получить дату упаковки')
+                return
+            date_kompl = dates[0]
+            if not (F.is_date(date_kompl, "%Y-%m-%d") or F.is_date(date_kompl)):
+                CQT.msgbox('Проверьте плановую дату окончания упаковки по заказу на производство.')
+                return
             postfix = f"\n(МАХ дата из всех поз. по `{poz.dict_tables['пл_оуп']['№ERP']})`"
 
     else:
@@ -6420,62 +6434,83 @@ def load_gui(self: mywindow, *args):
 
 @CQT.onerror
 def plan_day_edit_set_weekend(self: mywindow, *args):
-    g_handler = Gant_handler()
-    if g_handler is None:
+    if not CMS.user_access(rule='мкарт_управление_планированием_только_ПДО'):
         return
-    weekends = CMS.Plan_custom_weekends(g_handler.poz_gant.poz_id)
-
-    def func_oform_tbl(tbl:CQT.QtWidgets.QTableWidget):
-        def fnc_toggle(val:bool,row:CQT.TableRow,name_field:str,addit_data,*args):
-            row.set_value(name_field,str(F.valm(val)))
-
-        t = CQT.TableContext(tbl)
-        for row in t.rows():
-            val_bool = F.boolm(row.value(''))
-            row.add_check_box('',val_bool,fnc_toggle)
-    def func_validate(t:CQT.TableContext):
-        rez = []
-        for row in t.rows():
-            val = F.valm(row.value(''))
-            if val:
-                rez.append(row.to_dict())
-        return rez
-
-
-
-    if 'shift' in CQT.get_key_modifiers(self):
-
-        list_days_oform = weekends.get_list_weekends()
-        list_dict_days = [{'Не рабочие дни':_ } for _ in list_days_oform[1:]]
-        list_dict_days = F.insert_key_to_dicts(list_dict_days,0,'',"0")
-        list_del = CQT.msgboxg_get_table(self,'Дни к удалению',list_dict_days,'Удалить',
-                                         'Отмена',ExtendedSelection=True,sortingEnabled=True,
-                                         func_oform_tbl=func_oform_tbl,
-                                         func_validate_t=func_validate)
-        if not list_del:
+    g_handler = Gant_handler()
+    if g_handler.poz_gant is None:
+        CQT.msgbox('Выберите позицию в Ганте')
+        return
+    poz_id = g_handler.poz_gant.poz_id
+    reset = 'shift' in CQT.get_key_modifiers(self)
+    if not reset:
+        button = self.ui.btn_plan_day_edit_set_weekend
+        menu = QtWidgets.QMenu()
+        work_action = menu.addAction('Рабочий день')
+        menu.addAction('Выходной')
+        reset_action = menu.addAction('Вернуть по календарю…')
+        action = menu.exec_(button.mapToGlobal(QtCore.QPoint(0, button.height())))
+        if action is None:
             return
-        weekends.del_days({F.strtodate(_['Не рабочие дни'],"%Y-%m-%d" ) for _ in list_del})
+        reset = action is reset_action
+        working = action is work_action
 
-
+    weekends = CMS.Plan_custom_weekends(poz_id)
+    if reset:
+        dates = sorted(weekends.current_dict_weekends)
+        if not dates:
+            CQT.msgbox('Для этой позиции нет назначенных дней')
+            return
+        title = 'Вернуть по календарю'
     else:
-        list_cld_days_selected = g_handler.get_list_cld_days_selected()
-
-        list_days_oform = [{'Дата':f'{F.datetostr(_.dt_datetime,"%d.%m.%Y")}',
-                            'День':f'{F.get_day_name(_.day_week)}',
-                            }
-                           for _ in list_cld_days_selected]
-
-        list_dict_days = F.insert_key_to_dicts(list_days_oform, 0, '', "0")
-        ans = CQT.msgboxg_get_table(self,'Дни к добавлению',list_dict_days,'Продолжить',
-                                    func_oform_tbl=func_oform_tbl,
-                                         func_validate_t=func_validate)
-        if not ans:
+        dates = sorted({day.dt_datetime for day in g_handler.get_list_cld_days_selected()})
+        if not dates:
+            CQT.msgbox('Выберите даты в локальном Ганте')
             return
-        weekends.add_days(set([F.strtodate(_['Дата'],"%d.%m.%Y") for _ in ans]))
-    update_local_graf(update=True,)
-    #CQT.msgbox(f'Успешно. Теперь нужно пересчитать гант')
+        title = 'Назначить рабочим' if working else 'Назначить выходным'
 
+    rows = []
+    for day in dates:
+        status = weekends.is_weekend(day)
+        rows.append({'': '1' if len(dates) == 1 else '0',
+                     'Дата': day.strftime('%d.%m.%Y'),
+                     'День': F.get_day_name(day.isoweekday()),
+                     'Сейчас': {None: 'По календарю', True: 'Выходной', False: 'Рабочий'}[status]})
 
+    def add_checks(tbl):
+        def toggle(value, row, field, addit_data, *args):
+            row.set_value(field, str(int(value)))
+
+        for row in CQT.TableContext(tbl).rows():
+            row.add_check_box('', F.boolm(row.value('')), toggle)
+
+    def checked_dates(table):
+        return {F.strtodate(row.value('Дата'), '%d.%m.%Y')
+                for row in table.rows() if F.valm(row.value(''))}
+
+    selected = CQT.msgboxg_get_table(
+        self, f'{title} для всей позиции КПЛ №{poz_id}', rows, 'Применить', 'Отмена',
+        WindowTitle='Управление днями', func_oform_tbl=add_checks, func_validate_t=checked_dates)
+    if not selected:
+        return
+    if reset:
+        saved = weekends.del_days(selected)
+    else:
+        saved = weekends.add_days(selected, working=working)
+    if not saved:
+        CQT.msgbox('Не удалось сохранить дни. Откройте список заново и проверьте назначения.')
+        return
+    local_gant = update_local_graf(update=True, pnom=poz_id)
+    if local_gant is None or local_gant.err_recalc:
+        CQT.msgbox('Назначение сохранено, но Гант не удалось пересчитать. Проверьте даты и нормы КПЛ.')
+        return
+    if not self.is_main_mode():
+        # Обновляем одну позицию. Shift при сбросе не должен пересчитывать весь объёмный план.
+        vol_gant = DTCLS.current_vol_gant
+        if vol_gant and poz_id in vol_gant.dict_pozitions:
+            vol_gant.dict_pozitions[poz_id] = local_gant.dict_pozitions[poz_id]
+            vol_gant.recalc_dict_agregate_etaps()
+            vol_gant.oforml_table(self, self.ui.tbl_pl_gaf, self.ui.tbl_pl_gaf_filtr,
+                                  restore_selected_cell=True)
 
 
 @CQT.onerror

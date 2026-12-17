@@ -882,7 +882,7 @@ where naryad."Пномер" = {pnom};"""
             elif key_val == QtCore.Qt.Key_Minus:
                 self.change_dse_cnt(operator.sub)
             if key_val == 16777220:
-                if self.ui.tbl_dse.currentColumn() == CQT.num_col_by_name_c(self.ui.tbl_dse, 'В работу,шт.'):
+                if self.ui.tbl_dse.currentColumn() == CQT.num_col_by_name_c(self.ui.tbl_dse, 'crn_in_work_qty'):
                     self.raschet_naruada_time_tmp()
             if key_val == 32:
                 self.select_dse(0)
@@ -1172,7 +1172,7 @@ where naryad."Пномер" = {pnom};"""
                             if id_factory_set>factory_sets.res.count:
                                 continue
                             for param in it.params_o:
-                                factory_sets.add_new(param.ДСЕ_ID,param.Операции_номер,it.Пномер,id_factory_set)
+                                factory_sets.add_new(param.ДСЕ_ID,param.Операции_номер,0,it.Пномер,id_factory_set)
                     factory_sets.save_new()
                     factory_sets.load()
 
@@ -1449,9 +1449,9 @@ where naryad."Пномер" = {pnom};"""
             CQT.msgbox('Ошибка загрузки количества')
             return
         tbl = self.ui.tbl_dse
-        nk_check = CQT.num_col_by_name_c(tbl, 'Чек')
-        nk_kol = CQT.num_col_by_name_c(tbl, 'Количество,шт.')
-        nk_vrab = CQT.num_col_by_name_c(tbl, 'В работу,шт.')
+        nk_check = CQT.num_col_by_name_c(tbl, 'crn_check_dse')
+        nk_kol = CQT.num_col_by_name_c(tbl, 'crn_quantity')
+        nk_vrab = CQT.num_col_by_name_c(tbl, 'crn_in_work_qty')
 
         for i in range(tbl.rowCount()):
             if tbl.cellWidget(i, nk_check).isChecked():
@@ -1485,15 +1485,15 @@ where naryad."Пномер" = {pnom};"""
         t = CQT.TableContext(tbl)
         with CQT.table_updating(t):
             for row in t.rows():
-                id_dse = int(row.value('ID'))
-                dse_mastered = int(row.value('Освоено,шт.'))
-                dse_max = int(row.value('Количество,шт.'))
+                id_dse = int(row.value('crn_id'))
+                dse_mastered = int(row.value('crn_mastered_qty'))
+                dse_max = int(row.value('crn_quantity'))
                 dse_acesseble = dse_max - dse_mastered
 
-                count_new = self.glob_res.get_dse(id_dse).Количество_ед * selected_cnt
+                count_new = self.glob_res.get_dse(id_dse).кол_во_инф['кол_во_1_изд_по_структуре'] * selected_cnt
                 if count_new > dse_acesseble:
                     count_new = dse_acesseble
-                row.set_value('В работу,шт.', str(count_new))
+                row.set_value('crn_in_work_qty', str(count_new))
 
 
 
@@ -1508,9 +1508,9 @@ where naryad."Пномер" = {pnom};"""
             CQT.msgbox('Ошибка загрузки количества')
             return
         tbl = self.ui.tbl_dse
-        nk_check = CQT.num_col_by_name_c(tbl, 'Чек')
-        nk_kol = CQT.num_col_by_name_c(tbl, 'Количество,шт.')
-        nk_vrab = CQT.num_col_by_name_c(tbl, 'В работу,шт.')
+        nk_check = CQT.num_col_by_name_c(tbl, 'crn_check_dse')
+        nk_kol = CQT.num_col_by_name_c(tbl, 'crn_quantity')
+        nk_vrab = CQT.num_col_by_name_c(tbl, 'crn_in_work_qty')
 
         for i in range(tbl.rowCount()):
             if tbl.cellWidget(i, nk_check).isChecked():
@@ -1524,10 +1524,10 @@ where naryad."Пномер" = {pnom};"""
 
     def change_dse_cnt(self, operator_):
         tbl = self.ui.tbl_dse
-        nk_check = CQT.num_col_by_name_c(tbl, 'Чек')
-        nk_kol = CQT.num_col_by_name_c(tbl, 'Количество,шт.')
-        nk_vrab = CQT.num_col_by_name_c(tbl, 'В работу,шт.')
-        nk_osv = CQT.num_col_by_name_c(tbl, 'Освоено,шт.')
+        nk_check = CQT.num_col_by_name_c(tbl, 'crn_check_dse')
+        nk_kol = CQT.num_col_by_name_c(tbl, 'crn_quantity')
+        nk_vrab = CQT.num_col_by_name_c(tbl, 'crn_in_work_qty')
+        nk_osv = CQT.num_col_by_name_c(tbl, 'crn_mastered_qty')
 
         for i in range(tbl.rowCount()):
             if tbl.cellWidget(i, nk_check).isChecked():
@@ -1760,7 +1760,7 @@ where naryad."Пномер" = {pnom};"""
         rez = CSQ.custom_request_c(self.db_naryd, text_req)
 
         tblp.setProperty('nom_nar', nom_nar) # 30.04.2026
-        CQT.fill_wtabl(rez, tblj, styleSheet=CQT.MES_CSS,set_editeble_col_nomera={'Примечание'}
+        CQT.fill_wtabl(rez, tblj, styleSheet=CQT.MES_CSS,set_editeble_col_nomera={'Примечание'},auto_type=False
                        )
         CMS.fill_filtr_c(self, self.ui.tbl_prosmotr_nar_jurnal_filtr, self.ui.tbl_prosmotr_nar_jurnal)
         CMS.apply_filtr_c(self, self.ui.tbl_prosmotr_nar_jurnal_filtr, self.ui.tbl_prosmotr_nar_jurnal)
@@ -1863,7 +1863,7 @@ where naryad."Пномер" = {pnom};"""
     @CQT.onerror
     def select_invers_dse(self, *args):
         tbl = self.ui.tbl_dse
-        nk_check = CQT.num_col_by_name_c(tbl, 'Чек')
+        nk_check = CQT.num_col_by_name_c(tbl, 'crn_check_dse')
         for i in range(tbl.rowCount()):
             if tbl.isRowHidden(i) == False:
                 if tbl.cellWidget(i, nk_check).isChecked():
@@ -1878,7 +1878,7 @@ where naryad."Пномер" = {pnom};"""
     @CQT.onerror
     def select_dse(self, korr=1, row=''):
         tbl = self.ui.tbl_dse
-        nk_check = CQT.num_col_by_name_c(tbl, 'Чек')
+        nk_check = CQT.num_col_by_name_c(tbl, 'crn_check_dse')
         if row == '':
             row = tbl.currentRow()
         if tbl.cellWidget(row - korr, nk_check) == None:
@@ -1895,7 +1895,7 @@ where naryad."Пномер" = {pnom};"""
     @CQT.onerror
     def unselect_all_dse(self, *args):
         tbl = self.ui.tbl_dse
-        nk_check = CQT.num_col_by_name_c(tbl, 'Чек')
+        nk_check = CQT.num_col_by_name_c(tbl, 'crn_check_dse')
         shift = (QtWidgets.QApplication.keyboardModifiers() & QtCore.Qt.ShiftModifier) == QtCore.Qt.ShiftModifier
 
         for i in range(tbl.rowCount()):
@@ -1997,14 +1997,13 @@ where naryad."Пномер" = {pnom};"""
                         for row in range(tbl.rowCount()):
                             rgb = (255, 255, 255) if out_validate else bad_rgb
                             if validate_field:
-                                column_validate = CQT.num_col_by_name_c(tbl, validate_field)
-                                if column_validate is None:
-                                    continue#09.09.25
-                                txt = tbl.item(row, column_validate).text()
                                 rgb = success_rgb
-                                if txt:
-                                    rgb = bad_rgb
-                                    bad_rows.add(row)
+                                column_validate = CQT.num_col_by_name_c(tbl, validate_field)
+                                if column_validate is not None:
+                                    txt = tbl.item(row, column_validate).text()
+                                    if txt:
+                                        rgb = bad_rgb
+                                        bad_rows.add(row)
                             else:
                                 value = tbl.item(row, nk_field).text()
                                 split_val = set(value.split(';'))#09.09.25
@@ -2036,7 +2035,7 @@ where naryad."Пномер" = {pnom};"""
     def select_all_dse(self, *args):
         tbl = self.ui.tbl_dse
         with QtCore.QSignalBlocker(tbl): #07.07.2026
-            nk_check = CQT.num_col_by_name_c(tbl, 'Чек')
+            nk_check = CQT.num_col_by_name_c(tbl, 'crn_check_dse')
             self.glob_etap = set()
             self.set_rc_check_dse = set()
             shift = (QtWidgets.QApplication.keyboardModifiers() & QtCore.Qt.ShiftModifier) == QtCore.Qt.ShiftModifier
@@ -2152,6 +2151,7 @@ where naryad."Пномер" = {pnom};"""
         zadanie_fix = self.ui.plainTextEdit_zadanie.toPlainText().replace("\n", "LF")
         prim_fix = self.ui.plainTextEdit_primechanie.toPlainText().replace("\n", "LF")
 
+
         new_nar = CMS.Naryads.add_new_nar(self.db_naryd, self.bd_users, self.glob_nom_mk,
                                           CMS.name_by_empl_c(self.glob_login),
                                       zadanie_fix,
@@ -2170,7 +2170,7 @@ where naryad."Пномер" = {pnom};"""
                                   kompl_data,
                                   kompl_tara,
                                   kompl_address,
-                                    kat_vnepl,
+                                  kat_vnepl,
                                   int(self.ui.chkb_autcourse.isChecked()),
                                   int(self.ui.chk_auto_confirm.isChecked()),
                                   nom_zam_zhurnal,
@@ -2184,7 +2184,7 @@ where naryad."Пномер" = {pnom};"""
         nom_nar = new_nar.Пномер
         try:
             for it in DTCLS.selected_factory_sets:
-                DTCLS.current_factory_sets.add_new(it['dse_id'],it['oper_id'],nom_nar,it['id_factory'])#result.append({'dse_id': dse_id, 'oper_id': oper_id, 'id_factory': id_factory_set})
+                DTCLS.current_factory_sets.add_new(it['dse_id'],it['oper_id'],it['dse_count'],nom_nar,it['id_factory'])
             DTCLS.current_factory_sets.save_new()
         except:
             CMS.send_err_msg_dev_chat(f'{F.now()} у {CFG.Config.user_config.User.ФИОк} Ошибка при регистрации комплектов Наряда',
@@ -2893,7 +2893,7 @@ where naryad."Пномер" = {pnom};"""
                     list_opers_id = nar['Операции'].split('|')
                     for i in range(len(list_dse_id)):
                         nom_oper_id = list_opers_id[i].split('$')[0]
-                        if int(list_dse_id[i]) == base_id and nom_oper_id == base_nomop:
+                        if F.valm(list_dse_id[i]) == base_id and nom_oper_id == base_nomop:
                             list_base_oper_nar.append(nar['Пномер'])
             return list_base_oper_nar
 
@@ -3134,7 +3134,7 @@ where naryad."Пномер" = {pnom};"""
                     return
                 for i, id in enumerate(list_dse_id):
                     for dse in res:
-                        if dse['Номерпп'] == int(id):
+                        if dse['Номерпп'] == F.valm(id):
                             for oper in dse['Операции']:
                                 if oper['Опер_номер'] == list_opers[i].split("$")[0]:
                                     if oper['Опер_профессия_код'] in self.DICT_PROFESSIONS:
@@ -4217,6 +4217,7 @@ WHERE "naryad"."Подтвержд_вып_дата" != ''
                 and naryad."Компл_Дата" != '' 
                 and naryad."ФИО" = '' 
                 and naryad."ФИО2" = '' 
+                and naryad."Операции" != ''
             GROUP BY
                 знпр."s_num",
                 знпр."Год",
@@ -4280,13 +4281,15 @@ WHERE "naryad"."Подтвержд_вып_дата" != ''
             return
         id_mk = int(row.value('Пномер'))
         fsets_o = CMS.FactorySets(id_mk)
-        data_fsets , aliases =fsets_o.template_show()
+        data_fsets ,data_info, aliases = fsets_o.template_show()
 
         def fnc_oform_tbl(tbl :CQT.QTableWidget ,*args):
             t = CQT.TableContext(tbl)
             t.hide_if_not_dev(CMS.CFG.Config, forced_text=True)
 
-        rez = CQT.msgboxg_get_table_ok_inf(self,'Состояние по узлам',data_fsets,aliases_header=aliases,func_oform_tbl=fnc_oform_tbl)
+
+        rez = CQT.msgboxg_get_table(self,'Состояние по узлам',data_fsets,aliases_header=aliases,
+                                           func_oform_tbl=fnc_oform_tbl, dict_or_list_user_data=data_info,styleSheet=CQT.MES_CSS)
 
 
     def select_list_nars_vibr(self):
@@ -4466,11 +4469,14 @@ WHERE naryad."Пномер" in ({CSQ.prepare_list_to_tuple(DTCLS.list_accessible
 
         for item in rez:
             operations = item['Операции'].split('|')
-            dse_ids = item['ДСЕ_ID'].split('|')
+            dse_ids = (item['ДСЕ_ID'] or '').split('|')
             nom_mk = item['Номер_мк']
+            kro_dse_ids = [int(dse_id) for dse_id in dse_ids if dse_id.strip()]
+            if not kro_dse_ids:
+                continue
             # ======================Заполняем поле КРО==================================
             mk_num = int(nom_mk)
-            item['КРО'] = kro_manager_o.get_kro_info_by_mk(mk_num,[int(_) for _ in dse_ids])
+            item['КРО'] = kro_manager_o.get_kro_info_by_mk(int(nom_mk), kro_dse_ids)
             # ==============================================================================
             if nom_mk not in cache:
                 row_mk = mk_rows_by_pk[nom_mk]
@@ -4488,6 +4494,8 @@ WHERE naryad."Пномер" in ({CSQ.prepare_list_to_tuple(DTCLS.list_accessible
             etaps = set()
             rcs = set()
             for dse_id, operation in zip(dse_ids, operations):
+                if not str(dse_id).strip():
+                    continue
                 oper_num, oper_name = operation.split('$')
                 etap, rc, err = obj_mk.get_etap_by_num_operation(dse_id, oper_num)
                 if err is None:
@@ -4496,7 +4504,7 @@ WHERE naryad."Пномер" in ({CSQ.prepare_list_to_tuple(DTCLS.list_accessible
             item['Этап'] = ','.join(etaps)
             item['РЦ'] = ','.join(rcs)
         self.ui.te_comment.setText('')
-        CQT.fill_wtabl(rez, tbl, auto_type=False,styleSheet=CQT.MES_EDIT_CSS, list_column_widths=CMS.load_column_widths(self, tbl),height_row=22)
+        CQT.fill_wtabl(rez, tbl, auto_type=False,styleSheet=CQT.MES_EDIT_CSS,height_row=22)
 
         def fnc_open_kro(t: CQT.TableContext, i: int, name_clm: str, self: mywindow, *args):
             mk = int(t.get_row(i).value('Номер_мк'))
@@ -4524,7 +4532,7 @@ WHERE naryad."Пномер" in ({CSQ.prepare_list_to_tuple(DTCLS.list_accessible
         t.add_column_events('КРО', on_double_click=fnc_open_kro, parent_self=self)
 
         CMS.fill_filtr_c(self, self.ui.tbl_filtr_vibor_nar_rasp, tbl, hidden_scroll=True,show_header=False)
-        CMS.load_column_widths(self, tbl)
+
 
 
     def dblclick_tbl_prosmotr_nar(self, *args):
@@ -4971,7 +4979,7 @@ WHERE plan.poki = {self.place.poki}
                     CQT.msgbox(f'№ {list_zap[i]["Пномер"]} Нельзя начать два раза')
                     return
             if current_status == 'Приостановлен':
-                if list_zap[i]['Примечание'] == '' or len(list_zap[i]['Примечание']) < 4:
+                if list_zap[i]['Примечание'] == '' or len(str(list_zap[i]['Примечание'])) < 4:
                     CQT.msgbox(f'№ {list_zap[i]["Пномер"]} Не указана причина паузы')
                 if previos_status == 'Приостановлен':
                     CQT.msgbox(f'№ {list_zap[i]["Пномер"]} Нельзя приостановить два раза')
@@ -5340,7 +5348,7 @@ WHERE plan.poki = {self.place.poki}
         tbl = self.ui.tbl_dse
         self.load_mk()
         # self.ui.tabWidget_2.setCurrentIndex(CQT.number_table_by_name_c(self.ui.tabWidget_2, 'ДСЕ'))
-        nk_check = CQT.num_col_by_name_c(tbl, 'Чек')
+        nk_check = CQT.num_col_by_name_c(tbl, 'crn_check_dse')
         tbl.cellWidget(tbl.rowCount() - 1, nk_check).setChecked(True)
         tbl.item(tbl.rowCount() - 1, nk_check).setText('1')
 
@@ -5474,32 +5482,32 @@ WHERE plan.poki = {self.place.poki}
         tbl = self.ui.tbl_dse
         if tbl.rowCount() == 0:
             return
-        nk_osv = CQT.num_col_by_name_c(tbl, 'Освоено,шт.')
-        nk_kol = CQT.num_col_by_name_c(tbl, 'Количество,шт.')
+        nk_osv = CQT.num_col_by_name_c(tbl, 'crn_mastered_qty')
+        nk_kol = CQT.num_col_by_name_c(tbl, 'crn_quantity')
         if val == 2:
-            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'Масса/М1,М2,М3'), True)
-            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'Освоено,шт.'), True)
-            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'Ссылка'), True)
-            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'ПКИ'), True)
-            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'Ном_оп'), True)
-            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'Оборудование'), True)
-            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'Документы'), True)
-            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'Переходы'), True)
-            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'Уровень'), True)
+            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'crn_mass_m1_m2_m3'), True)
+            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'crn_mastered_qty'), True)
+            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'crn_link'), True)
+            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'crn_purchased_components'), True)
+            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'crn_operation_no'), True)
+            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'crn_equipment'), True)
+            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'crn_documents'), True)
+            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'crn_transitions'), True)
+            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'crn_level'), True)
             for i in range(tbl.rowCount()):
                 if tbl.item(i, nk_osv).text() == tbl.item(i, nk_kol).text():
                     tbl.setRowHidden(i, True)
                 else:
                     tbl.setRowHidden(i, False)
         else:
-            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'Масса/М1,М2,М3'), False)
-            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'Освоено,шт.'), False)
-            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'Ссылка'), False)
-            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'ПКИ'), False)
-            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'Ном_оп'), False)
-            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'Оборудование'), False)
-            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'Документы'), False)
-            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'Переходы'), False)
+            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'crn_mass_m1_m2_m3'), False)
+            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'crn_mastered_qty'), False)
+            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'crn_link'), False)
+            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'crn_purchased_components'), False)
+            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'crn_operation_no'), False)
+            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'crn_equipment'), False)
+            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'crn_documents'), False)
+            tbl.setColumnHidden(CQT.num_col_by_name_c(tbl, 'crn_transitions'), False)
             for i in range(tbl.rowCount()):
                 tbl.setRowHidden(i, False)
 
@@ -5507,7 +5515,7 @@ WHERE plan.poki = {self.place.poki}
     def select_etap_dse(self, i, *args):
         text = self.ui.cmb_etapi.itemText(i)
         tblf = self.ui.tbl_filtr_dse
-        nk_imaop = CQT.num_col_by_name_c(tblf, 'Операция')
+        nk_imaop = CQT.num_col_by_name_c(tblf, 'crn_operation')
         tblf.item(0, nk_imaop).setText(text)
         CMS.apply_filtr_c(self, tblf, self.ui.tbl_dse)
 
@@ -5515,7 +5523,7 @@ WHERE plan.poki = {self.place.poki}
     def select_etap_mat(self, i, *args):
         text = self.ui.cmb_mat.itemText(i)
         tblf = self.ui.tbl_filtr_dse
-        nk_mat = CQT.num_col_by_name_c(tblf, 'Масса/М1,М2,М3')
+        nk_mat = CQT.num_col_by_name_c(tblf, 'crn_mass_m1_m2_m3')
         tblf.item(0, nk_mat).setText(text)
         CMS.apply_filtr_c(self, tblf, self.ui.tbl_dse)
 
@@ -5542,7 +5550,7 @@ WHERE plan.poki = {self.place.poki}
                         set_rc.add(rc[:4])
                     tmp_mar.append([
                         oper['Опер_РЦ_код'], {
-                            'id': f"{dse['Номерпп']}_{oper['Опер_номер']}",
+                            'crn_id': f"{dse['Номерпп']}_{oper['Опер_номер']}",
                             'Количество': dse['Количество'],
                             'Освоено,шт.': oper['Освоено,шт.'],
                             'Закрыто,шт.': oper['Закрыто,шт.']
@@ -5628,7 +5636,7 @@ WHERE plan.poki = {self.place.poki}
                 rez_op.append(key)
         rez = '|'.join(rez_op)
         tblf = self.ui.tbl_filtr_dse
-        nk_imaop = CQT.num_col_by_name_c(tblf, 'Операция')
+        nk_imaop = CQT.num_col_by_name_c(tblf, 'crn_operation')
         tblf.item(0, nk_imaop).setText(rez)
         CMS.apply_filtr_c(self, tblf, self.ui.tbl_dse)
 
@@ -5671,24 +5679,40 @@ WHERE plan.poki = {self.place.poki}
     def load_mk(self, lite=False, nom_mk='', conn='', res=''):
         def fnc_dbl_click(t:CQT.TableContext,i,name_clmn,app_self:mywindow, *args):
             row = t.get_row(i)
-            res = CMS.ResSpec(app_self.glob_nom_mk)
-            dse = res.get_dse(int(row.value('ID')))
+            if name_clmn == 'crn_mastered_qty':
 
-            templ = [{
-                'Код':_['Мат_код'],
-                'Наименование':_['Мат_наименование'],
-                'Ед. Изм.':_['Мат_ед_изм'],
-                'Норма':_['Мат_норма'],
-                'Норма на ед.':_['Мат_норма_ед'],
-                'Статья калькуляции':_['Материалы_Статья_калькуляции'],
-                'Способы получения':_['Способы_получения_материала'],
-                'Код CAM':  app_self.DICT_NOMEN.get(_['Мат_код'],None)['П6'] if app_self.DICT_NOMEN.get(_['Мат_код'],None) else '-',
-                'Толщина CAM': app_self.DICT_NOMEN.get(_['Мат_код'],None)['П1'] if app_self.DICT_NOMEN.get(_['Мат_код'],None) else '-',
-                      } for _ in dse.get_oper(row.value('Ном_оп')).Материалы]
-            if not templ:
-                CQT.msgbox('Нет материалов в ТД')
-                return
-            CQT.msgboxg_get_table_ok_inf(app_self,'Материалы ТД',templ,styleSheet=CQT.MES_CSS)
+                dict_filtr = {'Номер_мк': self.glob_nom_mk, 'ДСЕ_ID': row.value('crn_id'),
+                              'Операции': f"{row.value('crn_operation_no')}${row.value('crn_operation')}"}
+                self.load_table_prosm_nar(num_mk=self.glob_nom_mk)
+                self.ui.tabWidget.blockSignals(True)
+                self.ui.tabWidget.setCurrentIndex(CQT.number_table_by_name_c(self.ui.tabWidget, 'Просмотр нарядов'))
+                self.ui.tabWidget.blockSignals(False)
+                CMS.fill_filtr_c(self, self.ui.tbl_filtr_prosmotr_nar, self.ui.tbl_prosmotr_nar, dict_filtr, True)
+
+                CMS.apply_filtr_c(self, self.ui.tbl_filtr_prosmotr_nar, self.ui.tbl_prosmotr_nar)
+
+            if name_clmn == "crn_link":
+                os.startfile(f"{row.value('crn_link')}")
+
+            if name_clmn == "crn_mass_m1_m2_m3":
+                res = CMS.ResSpec(app_self.glob_nom_mk)
+                dse = res.get_dse(int(row.value('crn_id')))
+
+                templ = [{
+                    'Код':_['Мат_код'],
+                    'Наименование':_['Мат_наименование'],
+                    'Ед. Изм.':_['Мат_ед_изм'],
+                    'Норма':_['Мат_норма'],
+                    'Норма на ед.':_['Мат_норма_ед'],
+                    'Статья калькуляции':_['Материалы_Статья_калькуляции'],
+                    'Способы получения':_['Способы_получения_материала'],
+                    'Код CAM':  app_self.DICT_NOMEN.get(_['Мат_код'],None)['П6'] if app_self.DICT_NOMEN.get(_['Мат_код'],None) else '-',
+                    'Толщина CAM': app_self.DICT_NOMEN.get(_['Мат_код'],None)['П1'] if app_self.DICT_NOMEN.get(_['Мат_код'],None) else '-',
+                          } for _ in dse.get_oper(row.value('crn_operation_no')).Материалы]
+                if not templ:
+                    CQT.msgbox('Нет материалов в ТД')
+                    return
+                CQT.msgboxg_get_table_ok_inf(app_self,'Материалы ТД',templ,styleSheet=CQT.MES_CSS)
 
 
         if nom_mk == '':
@@ -5714,13 +5738,39 @@ WHERE plan.poki = {self.place.poki}
             CSQ.close_bd(conn)
             CQT.msgbox('Не найдена структура, необходимо переоткрыть МК')
             return
-        spis_shap_mk = [
-            ['Чек', "Наименование", "Обозначение", "В работу,шт.", 'Уровень', "Количество,шт.", "Освоено,шт.",
-             'Закрыто,шт.',
-             'Ном_оп', "Опер_код", "Операция",
-             "Масса/М1,М2,М3", "Ссылка", "ID",
-             "Примечание", "ПКИ", "Тпз", "Тшт", 'РЦ', 'РЦ_имя', 'Оборудование', "Профессия", "Вид_работ", "Этап",
-             "КР", "КОИД", "Документы", 'Переходы']]
+
+        DICT_COLUMN_ALIASES = {
+            "crn_check_dse": "Чек",
+            "crn_name": "Наименование",
+            "crn_designation": "Обозначение",
+            "crn_in_work_qty": "В работу\nшт.",
+            "crn_level": "Уровень",
+            "crn_quantity": "Кол-во\nшт.",
+            "crn_mastered_qty": "Освоено\nшт.",
+            "crn_closed_qty": "Закрыто\nшт.",
+            "crn_operation_no": "Номер\nоперации",
+            "crn_operation_code": "Код\nоперации",
+            "crn_operation": "Операция",
+            "crn_mass_m1_m2_m3": "Масса/М1,М2,М3",
+            "crn_link": "Ссылка",
+            "crn_id": "ID",
+            "crn_note": "Примечание",
+            "crn_purchased_components": "ПКИ",
+            "crn_setup_time": "Тпз",
+            "crn_unit_time": "Тшт",
+            "crn_work_center": "РЦ",
+            "crn_work_center_name": "Имя РЦ",
+            "crn_equipment": "Оборудование",
+            "crn_profession": "Профессия",
+            "crn_work_type": "Вид работ",
+            "crn_stage": "Этап",
+            "crn_design_revision": "КР",
+            "crn_koid": "КОИД",
+            "crn_documents": "Документы",
+            "crn_transitions": "Переходы",
+        }
+
+        spis_shap_mk = [list(DICT_COLUMN_ALIASES.keys())]
         spis_shab_mk = []
 
         set_oper = set()
@@ -5802,108 +5852,130 @@ WHERE plan.poki = {self.place.poki}
                 return False
             else:
                 return True
-        spis_shab_mk = sorted(spis_shab_mk, key=lambda ppor: ppor[F.num_col_by_name_in_hat_c(spis_shap_mk, 'ID')],
+        spis_shab_mk = sorted(spis_shab_mk, key=lambda ppor: ppor[F.num_col_by_name_in_hat_c(spis_shap_mk, 'crn_id')],
                               reverse=True)
         spis_shab_mk.insert(0, spis_shap_mk[0])
-        set_red = {F.num_col_by_name_in_hat_c(spis_shab_mk, "В работу,шт.")}
+        set_red = {}
 
         CQT.clear_tbl(self.ui.tbl_select_marsh)
         CQT.clear_tbl(self.ui.tbl_dse)
         CQT.clear_tbl(self.ui.tbl_select_marsh_filtr)
         # CQT.clear_tbl(self.ui.tbl_filtr_dse)
         tblf = self.ui.tbl_filtr_dse
-        nk_imaop = CQT.num_col_by_name_c(tblf, 'ID')
+        nk_imaop = CQT.num_col_by_name_c(tblf, 'crn_id')
         if nk_imaop != None:
             tblf.item(0, nk_imaop).setText('')
 
         # CQT.fill_wtabl_old_c(self, spis_shab_mk, tabl_mk, 0, set_red, '', '', 600, True, '', 20,0)
         CQT.fill_wtabl(spis_shab_mk, tabl_mk, set_red, 600, 1, 24, auto_type=False,
-                       list_column_widths=CMS.load_column_widths(self, tabl_mk))
+                      styleSheet=CQT.MES_EDIT_CSS,aliases_header=DICT_COLUMN_ALIASES )
         t = CQT.TableContext(tabl_mk)
-        # tabl_mk.setColumnHidden(CQT.num_col_by_name_c(tabl_mk, 'ID'), True)
-        nk_check = CQT.num_col_by_name_c(tabl_mk, 'Чек')
-        nk_oper_kod = CQT.num_col_by_name_c(tabl_mk, "Опер_код")
-        nk_oper_name = CQT.num_col_by_name_c(tabl_mk, "Операция")
-        nk_osv = CQT.num_col_by_name_c(tabl_mk, "Освоено,шт.")
-        nk_kolvo = CQT.num_col_by_name_c(tabl_mk, "Количество,шт.")
-        nk_zakr = CQT.num_col_by_name_c(tabl_mk, 'Закрыто,шт.')
-        nk_kod_rc = CQT.num_col_by_name_c(tabl_mk, 'РЦ')
-        nk_rc_name = CQT.num_col_by_name_c(tabl_mk, 'РЦ_имя')
-        for i in range(tabl_mk.rowCount()):
-            CQT.add_check_box(tabl_mk, i, nk_check, conn_func_checked_row_col=self.clck_check_box_dse)
-            if tabl_mk.item(i, nk_oper_kod).text() in self.DICT_OPER:
-                if self.DICT_OPER[tabl_mk.item(i, nk_oper_kod).text()]['Вспомогат'] == 1:
-                    CQT.set_font_color_wtab_c(tabl_mk, i, nk_oper_kod, 120, 120, 120)
-                    CQT.set_font_color_wtab_c(tabl_mk, i, nk_oper_name, 120, 120, 120)
-            if tabl_mk.item(i, nk_osv).text() == tabl_mk.item(i, nk_kolvo).text():
-                CQT.font_cell_size_format(tabl_mk, i, nk_osv, bold=True)
-            if tabl_mk.item(i, nk_zakr).text() == tabl_mk.item(i, nk_kolvo).text():
-                CQT.font_cell_size_format(tabl_mk, i, nk_zakr, bold=True)
-                CQT.font_cell_size_format(tabl_mk, i, nk_kolvo, bold=True)
-        CMS.load_column_widths(self, self.ui.tbl_dse)
-
-        CMS.fill_filtr_c(self, self.ui.tbl_filtr_dse, tabl_mk,
-                         spis_znach=CQT.get_dict_line_form_tbl(self.ui.tbl_filtr_dse, 0), hidden_scroll=True)
-        CMS.apply_filtr_c(self, self.ui.tbl_filtr_dse, self.ui.tbl_dse)
-
-        self.info_label()
-        self.oform_dse()
-        for i in range(tabl_mk.rowCount()):
-            if tabl_mk.item(i, nk_kod_rc).text() in self.DICT_RC_FULL:
-                r, g, b = self.DICT_RC_FULL[tabl_mk.item(i, nk_kod_rc).text()]['Цвет'].split(',')
-                r = int(r)
-                g = int(g)
-                b = int(b)
-                # min_val =min([r,g,b])
-                # r= r - min_val
-                # g= g - min_val
-                # b = b - min_val
-                CQT.set_color_wtab_c(tabl_mk, i, nk_kod_rc, r, g, b)
-                CQT.set_color_wtab_c(tabl_mk, i, nk_rc_name, r, g, b)
-        # tabl_mk.setItemDelegate(CQT.Delegate(tabl_mk))
-
-        self.ui.cmb_mat.clear()
-        self.ui.cmb_mat.addItem('')
-        list_mat = sorted(list(set_mat))
-        self.ui.cmb_mat.addItems(list_mat)
-
-        spis_oper = sorted(list(set_oper))
-        self.ui.cmb_etapi.clear()
-        self.ui.cmb_etapi.addItem('')
-        for oper in spis_oper:
-            self.ui.cmb_etapi.addItem(oper)
-
-        self.ui.chkb_autcourse.setChecked(False)
-        self.ui.cmb_prof.clear()
-        self.ui.cmb_prof.addItem('')
-        set_prof = set()
-        for prof in self.DICT_ETAPI.keys():
-            set_prof.add('|'.join(self.DICT_ETAPI[prof]))
-        for prof in set_prof:
-            self.ui.cmb_prof.addItem(prof)
-
-        t.add_column_events("Масса/М1,М2,М3",on_double_click=fnc_dbl_click,parent_self=self)
-        if not CMS.user_access(self.db_naryd, 'создание_создание_наряда_аутсорс', self.glob_ima, False):
-            self.ui.chkb_autcourse.setEnabled(False)
-        else:
-            self.ui.chkb_autcourse.setEnabled(True)
+        t.set_fields_movable(True,tbl_f=self.ui.tbl_filtr_dse)
+        t.set_editable("crn_in_work_qty")
 
 
+        def fnc_check_cnt(t,row_o,name_field,new_val,old_val,app_self,*args):
+            main_cnt = int(row_o.value("crn_quantity"))
+            managed_cnt = int(row_o.value("crn_mastered_qty"))
+            adjusted_cnt = main_cnt - managed_cnt
+            if int(new_val) > adjusted_cnt:
+                CQT.msgbox(f"Количество не может быть больше {adjusted_cnt}",app_self = app_self)
+                return False
+            return True
 
-        # ======списки для фильра маршрутов=======
-        self.load_podbor_marsh(res)
-        MARSH.fill_tbl_select_marsh(self)
-        MARSH.load_cmb_cust_mar(self)
-        self.ui.fr_dse_filtrs.setHidden(CMS.load_tmp_val('fr_dse_filtrs_setHidden', True, True))
-        self.ui.fr_dse_elems.setHidden(CMS.load_tmp_val('fr_dse_elems_setHidden', True, True))
-        self.ui.fr_dse_tree.setHidden(CMS.load_tmp_val('r_dse_tree_setHidden', True, True))
+
+        t.connect_cell_edit(fnc_check_cnt,self)
+        with CQT.table_updating(t):
+            # tabl_mk.setColumnHidden(CQT.num_col_by_name_c(tabl_mk, 'crn_id'), True)
+            nk_check = CQT.num_col_by_name_c(tabl_mk, 'crn_check_dse')
+            nk_oper_kod = CQT.num_col_by_name_c(tabl_mk, "crn_operation_code")
+            nk_oper_name = CQT.num_col_by_name_c(tabl_mk, "crn_operation")
+            nk_osv = CQT.num_col_by_name_c(tabl_mk, "crn_mastered_qty")
+            nk_kolvo = CQT.num_col_by_name_c(tabl_mk, "crn_quantity")
+            nk_zakr = CQT.num_col_by_name_c(tabl_mk, 'crn_closed_qty')
+            nk_kod_rc = CQT.num_col_by_name_c(tabl_mk, 'crn_work_center')
+            nk_rc_name = CQT.num_col_by_name_c(tabl_mk, 'crn_work_center_name')
+            for i in range(tabl_mk.rowCount()):
+                CQT.add_check_box(tabl_mk, i, nk_check, conn_func_checked_row_col=self.clck_check_box_dse)
+                if tabl_mk.item(i, nk_oper_kod).text() in self.DICT_OPER:
+                    if self.DICT_OPER[tabl_mk.item(i, nk_oper_kod).text()]['Вспомогат'] == 1:
+                        CQT.set_font_color_wtab_c(tabl_mk, i, nk_oper_kod, 120, 120, 120)
+                        CQT.set_font_color_wtab_c(tabl_mk, i, nk_oper_name, 120, 120, 120)
+                if tabl_mk.item(i, nk_osv).text() == tabl_mk.item(i, nk_kolvo).text():
+                    CQT.font_cell_size_format(tabl_mk, i, nk_osv, bold=True)
+                if tabl_mk.item(i, nk_zakr).text() == tabl_mk.item(i, nk_kolvo).text():
+                    CQT.font_cell_size_format(tabl_mk, i, nk_zakr, bold=True)
+                    CQT.font_cell_size_format(tabl_mk, i, nk_kolvo, bold=True)
+
+            CMS.fill_filtr_c(self, self.ui.tbl_filtr_dse, tabl_mk,
+                             spis_znach=CQT.get_dict_line_form_tbl(self.ui.tbl_filtr_dse, 0), hidden_scroll=True)
+            CMS.apply_filtr_c(self, self.ui.tbl_filtr_dse, self.ui.tbl_dse)
+
+            self.info_label()
+            self.oform_dse()
+            for i in range(tabl_mk.rowCount()):
+                if tabl_mk.item(i, nk_kod_rc).text() in self.DICT_RC_FULL:
+                    r, g, b = self.DICT_RC_FULL[tabl_mk.item(i, nk_kod_rc).text()]['Цвет'].split(',')
+                    r = int(r)
+                    g = int(g)
+                    b = int(b)
+                    # min_val =min([r,g,b])
+                    # r= r - min_val
+                    # g= g - min_val
+                    # b = b - min_val
+                    CQT.set_color_wtab_c(tabl_mk, i, nk_kod_rc, r, g, b)
+                    CQT.set_color_wtab_c(tabl_mk, i, nk_rc_name, r, g, b)
+            # tabl_mk.setItemDelegate(CQT.Delegate(tabl_mk))
+
+            t.set_color_background(*CMS.Colors.editable.rgb, col_name="crn_in_work_qty")
+
+            self.ui.cmb_mat.clear()
+            self.ui.cmb_mat.addItem('')
+            list_mat = sorted(list(set_mat))
+            self.ui.cmb_mat.addItems(list_mat)
+
+            spis_oper = sorted(list(set_oper))
+            self.ui.cmb_etapi.clear()
+            self.ui.cmb_etapi.addItem('')
+            for oper in spis_oper:
+                self.ui.cmb_etapi.addItem(oper)
+
+            self.ui.chkb_autcourse.setChecked(False)
+            self.ui.cmb_prof.clear()
+            self.ui.cmb_prof.addItem('')
+            set_prof = set()
+            for prof in self.DICT_ETAPI.keys():
+                set_prof.add('|'.join(self.DICT_ETAPI[prof]))
+            for prof in set_prof:
+                self.ui.cmb_prof.addItem(prof)
+
+            t.add_column_events("crn_mass_m1_m2_m3",on_double_click=fnc_dbl_click,parent_self=self,oform_ui=True)
+            t.add_column_events('crn_link', on_double_click=fnc_dbl_click, parent_self=self,oform_ui=True)
+            t.add_column_events('crn_mastered_qty', on_double_click=fnc_dbl_click, parent_self=self,oform_ui=True)
+
+
+            #=========================
+
+            if not CMS.user_access(self.db_naryd, 'создание_создание_наряда_аутсорс', self.glob_ima, False):
+                self.ui.chkb_autcourse.setEnabled(False)
+            else:
+                self.ui.chkb_autcourse.setEnabled(True)
+
+
+            # ======списки для фильра маршрутов=======
+            self.load_podbor_marsh(res)
+            MARSH.fill_tbl_select_marsh(self)
+            MARSH.load_cmb_cust_mar(self)
+            self.ui.fr_dse_filtrs.setHidden(CMS.load_tmp_val('fr_dse_filtrs_setHidden', True, True))
+            self.ui.fr_dse_elems.setHidden(CMS.load_tmp_val('fr_dse_elems_setHidden', True, True))
+            self.ui.fr_dse_tree.setHidden(CMS.load_tmp_val('r_dse_tree_setHidden', True, True))
 
 
 
     def rc_outsource_is_selected(self):
         tbl = self.ui.tbl_dse
         for item in CQT.list_from_wtabl_c(tbl, rez_dict=True):
-            if item.get('РЦ') == '020201' and item.get('Чек') == '1':
+            if item.get('crn_work_center') == '020201' and item.get('crn_check_dse') == '1':
                 self.ui.chkb_autcourse.setChecked(True)
                 return True
         self.ui.chkb_autcourse.setChecked(False)
@@ -5926,7 +5998,7 @@ WHERE plan.poki = {self.place.poki}
     @CQT.onerror
     def raschet_naruada_time_tmp(self, check='', i='', j='', *, clear_prof_state: bool = True):
         tbl = self.ui.tbl_dse
-        nk_check = CQT.num_col_by_name_c(tbl, 'Чек')
+        nk_check = CQT.num_col_by_name_c(tbl, 'crn_check_dse')
         if not self.glob_res:
             self.ui.tabWidget_2.blockSignals(True)
             self.ui.tabWidget_2.setCurrentIndex(CQT.number_table_by_name_c(self.ui.tabWidget_2, 'МК'))
@@ -5940,9 +6012,9 @@ WHERE plan.poki = {self.place.poki}
         counter_prof = {}
         operations = CQT.list_from_wtabl_c(tbl, rez_dict=True) #09.09.25
         for item in operations:
-            if item['Чек'] == '1':
-                cur_oper = item['Операция']
-                cur_prof = item['Профессия']
+            if item['crn_check_dse'] == '1':
+                cur_oper = item['crn_operation']
+                cur_prof = item['crn_profession']
                 dopust_prof = set(self.DICT_ETAPI[cur_oper])
                 dopust_prof.add(cur_prof)
                 counter_prof[tuple(dopust_prof)] = {
@@ -5973,57 +6045,61 @@ WHERE plan.poki = {self.place.poki}
         for i in range(tbl.rowCount()):
             if tbl.cellWidget(i, nk_check).isChecked():
                 row = CQT.get_dict_line_form_tbl(tbl, i)
-                count_dse = F.valm(row['Количество,шт.'])
-                selected_count_dse = F.valm(row['В работу,шт.'])
+                count_dse = F.valm(row['crn_quantity'])
+                selected_count_dse = F.valm(row['crn_in_work_qty'])
+                mastered_count_dse = F.valm(row['crn_mastered_qty'])
                 count_dse_per_izd = count_dse / count_izd
-
+                excess = 0
+                free_count =count_dse - mastered_count_dse
+                if not CFG.Config.user_config.is_developer or True:
+                    if selected_count_dse > free_count:
+                        excess = selected_count_dse - free_count
                 multiplicity = selected_count_dse/count_dse_per_izd
                 ceil_multiplicity = F.round_down(multiplicity)
-                excess = selected_count_dse -count_dse_per_izd*ceil_multiplicity
-                time_tmp =      F.valm(row['Тпз']) + F.valm(row['Тшт']) * selected_count_dse / F.valm(row['КОИД'])
-                time_tmp_max = F.valm(row['Тпз']) + F.valm(row['Тшт']) * count_dse / F.valm(row['КОИД'])
-                time_tmp_max_one_izd  = (F.valm(row['Тпз']) + F.valm(row['Тшт']) *  count_dse / F.valm(row['КОИД'])) / count_izd
+
+                time_tmp =      F.valm(row['crn_setup_time']) + F.valm(row['crn_unit_time']) * selected_count_dse / F.valm(row['crn_koid'])
+                time_tmp_max = F.valm(row['crn_setup_time']) + F.valm(row['crn_unit_time']) * count_dse / F.valm(row['crn_koid'])
+                time_tmp_max_one_izd  = (F.valm(row['crn_setup_time']) + F.valm(row['crn_unit_time']) *  count_dse / F.valm(row['crn_koid'])) / count_izd
 
                 if selected_count_dse != 0:
-                    tpz_potenc += F.valm(row['Тпз'])
+                    tpz_potenc += F.valm(row['crn_setup_time'])
                     work_count_potenc += selected_count_dse
-                    tsht_potenc += F.valm(row['Тшт'])
+                    tsht_potenc += F.valm(row['crn_unit_time'])
                     multiplicity_potenc = min(multiplicity_potenc, ceil_multiplicity)
                 else:
                     time_tmp = 0
                 data_time.append({
                     'Строка': i + 1,
-                    'Тпз': round(F.valm(row['Тпз']), 2),
-                    'Тшт': round(F.valm(row['Тшт']), 2),
+                    'Тпз': round(F.valm(row['crn_setup_time']), 2),
+                    'Тшт': round(F.valm(row['crn_unit_time']), 2),
                     'В работу,шт.': selected_count_dse,
                     'Сумма минут': round(time_tmp, 2),
                     'Кратность,шт.': round(multiplicity, 2),
                     'Лишние,шт.': "" if not excess else excess,
                 })
 
-                time_tmp_per_one_dse = (F.valm(row['Тпз']) + F.valm(row['Тшт'])) / F.valm(row['КОИД'])
+                time_tmp_per_one_dse = (F.valm(row['crn_setup_time']) + F.valm(row['crn_unit_time'])) / F.valm(row['crn_koid'])
                 if time_tmp_per_one_dse > tmp_max_time_nar:
                     tmp_max_time_nar = time_tmp_per_one_dse
 
                 time_potenc += time_tmp
 
 
-                data_rc.append(row['РЦ'][:5])
+                data_rc.append(row['crn_work_center'][:5])
 
-                self.set_rc_check_dse.add(row['РЦ'][:5])
+                self.set_rc_check_dse.add(row['crn_work_center'][:5])
                 kolvo_check_dse += count_dse
-                if not F.valm(selected_count_dse) > count_dse - \
-                        F.valm(row['Освоено,шт.']):
+                if not F.valm(selected_count_dse) > count_dse - mastered_count_dse:
                     time += time_tmp
                 time_max += time_tmp_max
                 time_max_one_izd += time_tmp_max_one_izd
         for row in operations:
-            if row['Чек']: #09.09.25
+            if row['crn_check_dse']: #09.09.25
                 for set_prof in counter_prof:
-                    if row['Профессия'] in set_prof:
+                    if row['crn_profession'] in set_prof:
                         counter_prof[set_prof]['Количество'] += 1
                     else:
-                        counter_prof[set_prof]['Невошедшие'].add(row['Профессия'])
+                        counter_prof[set_prof]['Невошедшие'].add(row['crn_profession'])
         if tbl.currentRow() != -1:
             if kolvo_check_dse == 0:
                 if self.ui.tabWidget_2.tabText(self.ui.tabWidget_2.currentIndex()) == 'Наряд':
@@ -6099,26 +6175,26 @@ WHERE plan.poki = {self.place.poki}
     @CQT.onerror
     def raschet_naruada(self, prinuditelno=False):
         tbl = self.ui.tbl_dse
-        nk_check = CQT.num_col_by_name_c(tbl, 'Чек')
+        nk_check = CQT.num_col_by_name_c(tbl, 'crn_check_dse')
         zadanie = ''
-        nk_dse_naim = CQT.num_col_by_name_c(tbl, 'Наименование')
-        nk_dse_nn = CQT.num_col_by_name_c(tbl, 'Обозначение')
-        nk_dse_kol = CQT.num_col_by_name_c(tbl, 'Количество,шт.')
-        nk_oper_nom = CQT.num_col_by_name_c(tbl, 'Ном_оп')
-        nk_oper = CQT.num_col_by_name_c(tbl, 'Операция')
-        nk_tpz = CQT.num_col_by_name_c(tbl, 'Тпз')
-        nk_tst = CQT.num_col_by_name_c(tbl, 'Тшт')
-        nk_docs = CQT.num_col_by_name_c(tbl, 'Документы')
-        nk_per = CQT.num_col_by_name_c(tbl, 'Переходы')
-        nk_v_rab = CQT.num_col_by_name_c(tbl, 'В работу,шт.')
-        nk_kr = CQT.num_col_by_name_c(tbl, 'КР')
-        nk_rc = CQT.num_col_by_name_c(tbl, 'РЦ')
-        nk_rc_name = CQT.num_col_by_name_c(tbl, 'РЦ_имя')
-        nk_koid = CQT.num_col_by_name_c(tbl, 'КОИД')
-        nk_id = CQT.num_col_by_name_c(tbl, 'ID')
-        nk_sort_c_rab = CQT.num_col_by_name_c(tbl, 'Вид_работ')
-        nk_prof = CQT.num_col_by_name_c(tbl, 'Профессия')
-        nk_oper_code = CQT.num_col_by_name_c(tbl, 'Опер_код')
+        nk_dse_naim = CQT.num_col_by_name_c(tbl, 'crn_name')
+        nk_dse_nn = CQT.num_col_by_name_c(tbl, 'crn_designation')
+        nk_dse_kol = CQT.num_col_by_name_c(tbl, 'crn_quantity')
+        nk_oper_nom = CQT.num_col_by_name_c(tbl, 'crn_operation_no')
+        nk_oper = CQT.num_col_by_name_c(tbl, 'crn_operation')
+        nk_tpz = CQT.num_col_by_name_c(tbl, 'crn_setup_time')
+        nk_tst = CQT.num_col_by_name_c(tbl, 'crn_unit_time')
+        nk_docs = CQT.num_col_by_name_c(tbl, 'crn_documents')
+        nk_per = CQT.num_col_by_name_c(tbl, 'crn_transitions')
+        nk_v_rab = CQT.num_col_by_name_c(tbl, 'crn_in_work_qty')
+        nk_kr = CQT.num_col_by_name_c(tbl, 'crn_design_revision')
+        nk_rc = CQT.num_col_by_name_c(tbl, 'crn_work_center')
+        nk_rc_name = CQT.num_col_by_name_c(tbl, 'crn_work_center_name')
+        nk_koid = CQT.num_col_by_name_c(tbl, 'crn_koid')
+        nk_id = CQT.num_col_by_name_c(tbl, 'crn_id')
+        nk_sort_c_rab = CQT.num_col_by_name_c(tbl, 'crn_work_type')
+        nk_prof = CQT.num_col_by_name_c(tbl, 'crn_profession')
+        nk_oper_code = CQT.num_col_by_name_c(tbl, 'crn_operation_code')
         time = 0
         if nk_check == None:
             return
@@ -6216,8 +6292,8 @@ WHERE plan.poki = {self.place.poki}
     @CQT.onerror
     def oform_dse(self):
         tbl = self.ui.tbl_dse
-        nk_ur = CQT.num_col_by_name_c(tbl, 'Уровень')
-        nk_v_rab = CQT.num_col_by_name_c(tbl, 'В работу,шт.')
+        nk_ur = CQT.num_col_by_name_c(tbl, 'crn_level')
+        nk_v_rab = CQT.num_col_by_name_c(tbl, 'crn_in_work_qty')
         max_ur = 0
         for i in range(tbl.rowCount()):
             ur = int(tbl.item(i, nk_ur).text())
@@ -6230,8 +6306,8 @@ WHERE plan.poki = {self.place.poki}
         for i in range(tbl.rowCount()):
             ur = int(tbl.item(i, nk_ur).text())
             ed = 255 - (max_ur - ur) * shag
-            CQT.set_color_row_wtab_c(tbl, i, 0 + ed, 225, 0 + ed)
-            CQT.add_color_wtab_c(tbl, i, nk_v_rab, 0, 15, 15)
+            CQT.set_color_row_wtab_c(tbl, i, 0 + ed, 225, 0 + ed,100)
+            #CQT.add_color_wtab_c(tbl, i, nk_v_rab, 0, 15, 15)
 
     @CQT.onerror
     def info_label(self):
@@ -6276,29 +6352,14 @@ WHERE plan.poki = {self.place.poki}
 
 
     @CQT.onerror
-    def tbl_dse_dblclick(self, *args):
-        tbl = self.ui.tbl_dse
-        r = tbl.currentRow()
-        if r == -1:
-            return
-        if tbl.currentColumn() == CQT.num_col_by_name_c(tbl, 'Ссылка'):
-            os.startfile(f"{tbl.item(r, tbl.currentColumn()).text()}")
-        if tbl.currentColumn() == CQT.num_col_by_name_c(tbl, 'Освоено,шт.'):
-            row = CQT.get_dict_line_form_tbl(self.ui.tbl_dse)
-            dict_filtr = {'Номер_мк': self.glob_nom_mk, 'ДСЕ_ID': row['ID'],
-                          'Операции': f"{row['Ном_оп']}${row['Операция']}"}
-            self.load_table_prosm_nar(num_mk=self.glob_nom_mk)
-            self.ui.tabWidget.blockSignals(True)
-            self.ui.tabWidget.setCurrentIndex(CQT.number_table_by_name_c(self.ui.tabWidget, 'Просмотр нарядов'))
-            self.ui.tabWidget.blockSignals(False)
-            CMS.fill_filtr_c(self, self.ui.tbl_filtr_prosmotr_nar, self.ui.tbl_prosmotr_nar, dict_filtr, True)
+    def tbl_dse_dblclick(self, *args):#TODO переписать на t.event
+        return
 
-            CMS.apply_filtr_c(self, self.ui.tbl_filtr_prosmotr_nar, self.ui.tbl_prosmotr_nar)
 
     @CQT.onerror
     def tbl_dse_click(self, *args):
         tbl = self.ui.tbl_dse
-        nk_check = CQT.num_col_by_name_c(tbl, 'Чек')
+        nk_check = CQT.num_col_by_name_c(tbl, 'crn_check_dse')
         if tbl.currentColumn() == nk_check:
             self.select_dse(0)
 

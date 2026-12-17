@@ -546,7 +546,6 @@ class Bucket1C:
             МаксВерсияДанных ASC
         """
         query = f"""
-
         ВЫБРАТЬ
         	КоммерческоеПредложениеКлиенту.Сделка.ПБ24_id_bitrix КАК СделкаПБ24_id_bitrix
         ПОМЕСТИТЬ ВТ_фильтр_сделок
@@ -3331,17 +3330,18 @@ commands = {
     }
 }
 #
-# commands = {
-#     'MES.ERP/ЗП.Этапы.КонтрольИзменений': {
-#         'producer': None,
-#         'consumer': process_erp_production_change,
-#         'check': True,
-#         'chat_id': 'chat104902',
-#         'interval': 60 * 60,
-#         'new_task_format': True,
-#         'services': None,
-#     }
-# }
+commands = {
+    'bitrix24.ЗаказПоставщику.СинхронизацияЗаказа/ТабличнойЧасти': {
+        # https://bitrix24.kelast.ru/company/personal/user/3076/tasks/task/view/100056637/?MID=888366#com888366
+        'producer': None,
+        'consumer': update_order_supplier_attributes,
+        'check': True,
+        'chat_id': None,
+        'interval': 60 * 3 - 1,
+        'new_task_format': False,
+        'services': None
+    },
+}
 
 def check_commands():
     return

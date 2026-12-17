@@ -895,7 +895,7 @@ def btn_comp_dse_cr_nar(app_self,*args):
         n_oper = param_o.Операции_номер
         c_oper = param_o.code_oper
 
-        if not factory_set_o.add_new_by_step(id_dse,n_oper,new_nar.Пномер):#Забираем номер свободного комплекта по порядку
+        if not factory_set_o.add_new_by_step(id_dse,n_oper,count_nar,new_nar.Пномер):#Забираем номер свободного комплекта по порядку
             CMS.send_err_msg_dev_chat(f'Ошибка при создании наряда из раскроев. Регистрация ЗК не прошла add_new_by_step',
                                       [
                                           {'Параметр': 'mk', 'Значение': poz.mk},

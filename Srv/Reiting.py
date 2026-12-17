@@ -2533,8 +2533,50 @@ except Exception as e:
     time.sleep(160)
     sys.exit(1)
 
+def sync_required_kd_date():
+    rows = CSQ.custom_request_c(db_kplan, """
+        SELECT p."Пномер", s."Имя", p."Фдата_получения_КД", k."Пдата_треб_КД",
+               z."ПДата_нач_заг", m."Пдата_нач_мехобр", sb."Пдата_нач_сб",
+               u."ПДата_нач_комплект_упаковки", t."Пдата_нач_ТД"
+        FROM plan p
+        JOIN пл_ко k ON k."НомПл" = p."Пномер"
+        LEFT JOIN status_poz s ON s."Пномер" = p."Статус"
+        LEFT JOIN пл_заг z ON z."НомПл" = p."Пномер"
+        LEFT JOIN пл_мех m ON m."НомПл" = p."Пномер"
+        LEFT JOIN пл_сб sb ON sb."НомПл" = p."Пномер"
+        LEFT JOIN пл_компл u ON u."НомПл" = p."Пномер"
+        LEFT JOIN пл_топ t ON t."НомПл" = p."Пномер"
+        WHERE p.poki = 0
+    """, hat_c=False)
+    if rows is False or rows is None:
+        raise RuntimeError("Не удалось прочитать даты этапов КПЛ")
 
+    fmt = "%Y-%m-%d"
+    changes = []
+    for plan_id, status, kd_received, saved_date, *stage_starts in rows:
+        new_date = ""
+        if (status not in (None, "Резерв", "Завершена", "На удаление")
+                and kd_received in (None, "", "None")):
+            dates = [
+                F.strtodate(value, fmt)
+                for value in stage_starts
+                if value and F.is_date(value, fmt)
+            ]
+            if dates:
+                new_date = F.add_days(min(dates), timedelta(days=-25), True).strftime(fmt)
 
+        if new_date != saved_date:
+            changes.append([new_date, plan_id, saved_date])
+
+    if changes:
+        ok = CSQ.custom_request_c(db_kplan, """
+            UPDATE пл_ко SET "Пдата_треб_КД" = ?
+            WHERE "НомПл" = ? AND "Пдата_треб_КД" = ?
+        """, list_of_lists_c=changes)
+        if ok is False or ok is None:
+            raise RuntimeError("Не удалось обновить требуемую дату КД")
+sync_required_kd_date()
+quit()
 
 data = F.now()
 
