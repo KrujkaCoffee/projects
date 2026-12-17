@@ -383,7 +383,6 @@ def normalize_resource_row(
 def partition_resource_rows(
     rows: Sequence[NormalizedResourceRow], skip_unmapped_rows: bool = False,
 ) -> tuple[list[NormalizedResourceRow], list[NormalizedResourceRow]]:
-    """Only blank / '-' codes may be skipped; malformed filled codes stay errors."""
     included, skipped = [], []
     for row in rows:
         target = skipped if skip_unmapped_rows and row.erp_code_missing else included

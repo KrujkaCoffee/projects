@@ -48,15 +48,14 @@ router = APIRouter(prefix="/api/v1/revit")
 logger = logging.getLogger(__name__)
 
 _format = "?$format=json"
-_base_name = "ERP_MES1"
+_base_name = "ERP"
 _search_cache = TtlCache(ttl_seconds=30, max_items=128)
 _nomenclature_cache = TtlCache(ttl_seconds=60, max_items=256)
 _reference_cache = TtlCache(ttl_seconds=600, max_items=16)
 _validated_payloads = TtlCache(ttl_seconds=120, max_items=512)
 _crc_reload_lock = threading.Lock()
 _crc_last_reload = 0.0
-COST_ARTICLE_PARENT = "e566b3c1-019f-11e7-80c0-4ccc6a67082d"
-# Preserve the accepted catalogue for old callers and for unconfigured sources.
+COST_ARTICLE_PARENT = "a2dff1bb-7e83-11ec-8464-00d861dd2b4a"
 DEFAULT_EXCLUDED_KINDS = {
     "6f1c7234-5795-11ee-84be-00d861dd2b4a",
     "a67f77cb-c347-11ee-8502-00d861dd2b4a",
@@ -133,7 +132,6 @@ class ResourceRequest(BaseModel):
     comment: str = "ПР:T:1"
     user: str = ""
     skip_unmapped_rows: StrictBool = False
-    # None keeps the former article for legacy clients; explicit empty is invalid.
     cost_article_ref: str | None = None
 
 
@@ -376,7 +374,7 @@ def _load_cost_articles() -> list[dict[str, str]]:
             И СтатьиКалькуляции.ЭтоГруппа = ЛОЖЬ
             И СтатьиКалькуляции.ПометкаУдаления = ЛОЖЬ
         УПОРЯДОЧИТЬ ПО
-            СтатьиКалькуляции.Наименование
+            СтатьиКалькуляции.РеквизитДопУпорядочивания
     """
     refs = APIERP.Refs_wet(query)
     refs.add_ref(APIERP.Ref_wet("Родитель", "Справочники.СтатьиКалькуляции", COST_ARTICLE_PARENT))
@@ -438,7 +436,7 @@ def _upload_resource_once(body: ResourceRequest, normalized_rows: list[Any]) -> 
         CRC.SubdivisionsData
         ._hnt_проектный_отдел_пкб_производственные_подразделения_пкб_пауэрз_00_000021
     )
-    parent = CRC.GroupResData._hnt_проектирование_пкб_пауэрз_00_010491
+    parent = CRC.GroupResData._hnt_предварительные_рс_для_ссзу_системы_сухого_золоудаления_и_ком_ты_00_063434
     allocation_method = (
         CRC.TheMethodOfAllocatingTheCostOfTheOutputProductsData._hnt_по_долям_стоимости_0
     )
@@ -580,7 +578,6 @@ def _filter_kinds_for_source(rows: list[dict[str, Any]], source: str) -> list[di
     rows = [{**row, "Ref_Key": str(row.get("Ref_Key") or "").lower(),
              "Parent_Key": str(row.get("Parent_Key") or "").lower()}
             for row in rows if isinstance(row, dict)]
-    # Deleted folders must also hide their descendants.
     excluded.update(row["Ref_Key"] for row in rows if row.get("ПометкаУдаления"))
     visible = exclude_descendants_iterative(rows, excluded)
     if included is None:
@@ -592,7 +589,6 @@ def _filter_kinds_for_source(rows: list[dict[str, Any]], source: str) -> list[di
         before = len(allowed)
         allowed.update(row["Ref_Key"] for row in visible if row["Parent_Key"] in allowed)
         changed = len(allowed) != before
-    # Keep only the ancestors needed to reach an allowed kind, not their siblings.
     for ref_key in list(allowed):
         parent = by_ref[ref_key]["Parent_Key"]
         seen = set()
