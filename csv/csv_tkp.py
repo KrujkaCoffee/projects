@@ -5,21 +5,26 @@ from datetime import datetime
 
 from PyQt5 import QtWidgets, QtCore, QtGui
 from PyQt5.QtWinExtras import QtWin
+import project_cust_38.Cust_Qt as CQT
+CQT.convert_UI_into_PY_c()
 import config
 
 from mydesign import Ui_MainWindow  # импорт нашего сгенерированного файла
 #from mydesign2 import Ui_Dialog  # импорт нашего сгенерированного файла
 from TKP_parametrics import get_params, set_params, reset_params, json_generation
+
+import project_cust_38.Cust_config as CFG
+CFG.load_place()
 import project_cust_38.Cust_Functions as F
 import project_cust_38.xml_v_drevo as XML
-import project_cust_38.Cust_Qt as CQT
+
 import project_cust_38.Cust_mes as CMS
 from data_class import Data_mes
 import analogues_tree as ANAL
 import tkp
 from functools import partial
+from project_cust_38.sub_mes.product_structure_constructor.main_constructor import CentralWindow as STRUCTCONSTR, StartModes as STRUCTSTARTMODES
 
-CQT.convert_UI_into_PY_c()
 cfg = config.Config(r'Config\CFG.cfg')
 
 
@@ -34,9 +39,11 @@ class mywindow(QtWidgets.QMainWindow):
         self.ui.setupUi(self)
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
         self.versia = '0.2.3.7'
-        self.setWindowTitle(f"Создание CSV/ВО v{self.versia}")
-        #pyinstaller.exe --onefile --icon=1.ico --noconsole csv_tkp.py
+        self.NAME_MODULE_BASE = f"Создание CSV/ВО v{self.versia}"
 
+        #pyinstaller.exe --onefile --icon=1.ico --noconsole csv_tkp.py
+        CFG.Config.user_config.load_user_config(self)
+        CFG.BaseSubWindow.set_as_root(self)
 
         #h = ctypes.windll.user32.GetSystemMetrics(1)-75
         #w = round(ctypes.windll.user32.GetSystemMetrics(0)/2)
@@ -162,10 +169,11 @@ class mywindow(QtWidgets.QMainWindow):
         self.ui.btn_art_repl.clicked.connect(lambda: ANAL.art_repl(self))
         self.ui.btn_art_repl.clicked.connect(lambda: ANAL.replace_arts(self))
         self.ui.btn_kmass_ok.clicked.connect(lambda: ANAL.kmass_apply(self))
-        self.ui.btn_recalc_weight.clicked.connect(lambda: ANAL.recalc_weight(self))
+        self.ui.btn_recalc_weight.clicked.connect(lambda: ANAL.on_tree_changed(self))
 
         self.ui.btn_check_prices.clicked.connect(lambda: ANAL.check_prices(self))
         self.ui.btn_load_nomen_wo_prices.clicked.connect(lambda: ANAL.load_nomen_wo_prices(self))
+        self.ui.btn_mnger_structures.clicked.connect(self.btn_mnger_structures)
         #=============checkbox============
         self.ui.chk_change_mass.setCheckState(1)
         self.ui.chk_nomen_desc.clicked.connect(self.save_nomen_config)
@@ -186,6 +194,11 @@ class mywindow(QtWidgets.QMainWindow):
         ANAL.clear_add_info(self)
         CQT.connect_to_resize(self, CMS.tmp_dir())
         CQT.load_resize_splitters(self,CQT.qt_tmp_dir())
+
+
+    def btn_mnger_structures(self):
+        sub_window = STRUCTCONSTR(self,STRUCTSTARTMODES.editabele)
+        sub_window.showMaximized()
 
     def anal_dse_dbl_clk(self,r,c):
         if c == CQT.num_col_by_name_c(self.ui.tbl_anal_dse,'Путь_docs'):

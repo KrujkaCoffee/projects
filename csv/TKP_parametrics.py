@@ -410,9 +410,8 @@ class GetParams:
             res = self.get_grb_params(unzip_dir)
         except Exception:
             print('неудачная обработка файла')
-        finally:
-            # clean_dir(zip_file, unzip_dir) нельзя т.к. еще нужен будет xml
-            return res
+
+        return res
 
     # def preparate_grb_params(self, params):
 
