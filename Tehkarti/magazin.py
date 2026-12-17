@@ -1,5 +1,6 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING
+from math import isfinite
 import copy
 import re
 
@@ -19,16 +20,21 @@ class PreviewMaterials:
 
     MATERIAL_ROW_SEPARATOR = '{'
     MATERIAL_VALUE_SEPARATOR = '$'
+    MATERIAL_NORM_FIELD = 'Норма материала'
 
     def __init__(self, window: QtWidgets.QMainWindow, list_tk: list[list[str]]):
         self.window = window
         self.list_operations = list_tk
 
+    @staticmethod
+    def display_norm(norm):
+        return norm.replace('£', '{').replace('¢', '}')
+
     def prepare_data_for_user_changes(self):
         data = []
         for idx, item in enumerate(self.list_operations):
-            if len(item) > 9:
-                mats = item[10].split('{')
+            if len(item) > self.INDEX_MATERIAL:
+                mats = item[self.INDEX_MATERIAL].split(self.MATERIAL_ROW_SEPARATOR)
                 for mat_idx, mat in enumerate(mats):
                     if mat and len(mat.split(self.MATERIAL_VALUE_SEPARATOR)) == 4:
                         code_erp, mat_name, mat_ed, mat_norma = mat.split(self.MATERIAL_VALUE_SEPARATOR)
@@ -41,7 +47,7 @@ class PreviewMaterials:
                              'Code': code_erp,
                              'Наименование материала': mat_name,
                              'Единица измерения материала': mat_ed,
-                             'Норма материала': mat_norma
+                             self.MATERIAL_NORM_FIELD: self.display_norm(mat_norma)
                              })
         return data
 
@@ -56,57 +62,84 @@ class PreviewMaterials:
         nk_row = CQT.num_col_by_name_c(tbl, 'Row')
         nk_col = CQT.num_col_by_name_c(tbl, 'Col')
         nk_check = CQT.num_col_by_name_c(tbl, 'Чек')
+        nk_norm = CQT.num_col_by_name_c(tbl, self.MATERIAL_NORM_FIELD)
         if nk_row is not None:
             tbl.setColumnHidden(nk_row, True)
         if nk_col is not None:
             tbl.setColumnHidden(nk_col, True)
-        if nk_check is None:
-            return
+        if nk_norm is not None:
+            CQT.FillTableDelegator.ensure_fill_table_delegate(tbl, {nk_norm})
         for row in range(tbl.rowCount()):
-            CQT.add_check_box(tbl, row, nk_check, conn_func_checked_row_col=self.check_box, self=tbl, val=True)
+            if nk_check is not None:
+                CQT.add_check_box(tbl, row, nk_check, conn_func_checked_row_col=self.check_box, self=tbl, val=True)
+            if nk_norm is not None:
+                CQT.set_cell_editable(tbl, row, nk_norm)
 
     def get_tk_without_mats(self):
         new_data = []
         for item in self.list_operations:
             cp_oper = copy.deepcopy(item)
-            cp_oper[self.INDEX_MATERIAL] = ''
+            if len(cp_oper) > self.INDEX_MATERIAL:
+                cp_oper[self.INDEX_MATERIAL] = ''
             new_data.append(cp_oper)
         return new_data
 
     def get_tk_with_user_changes(self, changes: list[dict]):
         cp_tk = copy.deepcopy(self.list_operations)
+        changes_by_row = {}
         for item in changes:
             row_idx = int(item['Row'])
             col_idx = int(item['Col'])
-            if item['Чек'] == '':
-                split_mats = cp_tk[row_idx][self.INDEX_MATERIAL].split(self.MATERIAL_ROW_SEPARATOR)
-                split_mats.pop(col_idx)
-                cp_tk[row_idx][self.INDEX_MATERIAL] = self.MATERIAL_ROW_SEPARATOR.join(split_mats)
+            changes_by_row.setdefault(row_idx, {})[col_idx] = item
+        for row_idx, row_changes in changes_by_row.items():
+            mats = cp_tk[row_idx][self.INDEX_MATERIAL].split(self.MATERIAL_ROW_SEPARATOR)
+            for col_idx, item in sorted(row_changes.items(), reverse=True):
+                if item['Чек'] == '':
+                    mats.pop(col_idx)
+                    continue
+                material, old_norm = mats[col_idx].rsplit(self.MATERIAL_VALUE_SEPARATOR, 1)
+                norm = item[self.MATERIAL_NORM_FIELD].strip()
+                if norm != self.display_norm(old_norm).strip():
+                    if norm.startswith('f'):
+                        norm = F.clear_row_for_separ_c(norm.replace('{', '£').replace('}', '¢'))
+                    else:
+                        norm = norm.replace(',', '.')
+                    mats[col_idx] = self.MATERIAL_VALUE_SEPARATOR.join((material, norm))
+            cp_tk[row_idx][self.INDEX_MATERIAL] = self.MATERIAL_ROW_SEPARATOR.join(mats)
         return cp_tk
 
     def on_confirm(self, text, data):
-        correct_answers = ('да', 'нет')
-        error_msg = f'Введен некорректный ответ {text!r} (Принимается да/нет)'
-        count_checked_mats = 0
-        if not any(answer.lower() == text.lower() in correct_answers for answer in correct_answers):
-            return CQT.msgbox(error_msg)
-        if text.lower() == 'нет': return True
-        for item in data:
-            count_checked_mats += int(item['Чек'] == '1')
-        if count_checked_mats > 0:
+        answer = text.strip().lower()
+        if answer == 'нет':
             return True
-        if CQT.msgboxgYN('Ни один материал не был выбран. Вы уверены, что хотите закрыть таблицу подбора?'):
-            return True
-        return False
+        if answer != 'да':
+            CQT.msgbox(f'Введен некорректный ответ {text!r} (Принимается да/нет)')
+            return False
+        selected = [item for item in data if item['Чек'] == '1']
+        if not selected:
+            return CQT.msgboxgYN('Ни один материал не был выбран. Вы уверены, что хотите закрыть таблицу подбора?')
+        original_norms = {(item['Row'], item['Col']): item[self.MATERIAL_NORM_FIELD].strip()
+                          for item in self.prepare_data_for_user_changes()}
+        for item in selected:
+            norm = item[self.MATERIAL_NORM_FIELD].strip()
+            if norm == original_norms[int(item['Row']), int(item['Col'])] or norm.startswith('f'):
+                continue
+            if not F.is_numeric(norm) or not isfinite(float(norm.replace(',', '.'))):
+                CQT.msgbox(f'Укажите число или формулу с префиксом f для материала {item["Наименование материала"]!r}')
+                return False
+        return True
 
     def call_preview_table(self):
         data = self.prepare_data_for_user_changes()
         if data == []:
             return self.list_operations
-        text, data = CQT.get_answer_dialog_table(self.window, 'Для применения отмеченных материалов \nнапишите Да/Нет в поле ввода',
-                                       dict_or_list=data, func_oform_tbl=self.oform_preview_mats_tbl, return_entire=True,
-                                                 line_edit_default_value='Нет', on_confirm=self.on_confirm)
-        if not isinstance(text, str) or text.lower() != 'да':
+        text, data = CQT.get_answer_dialog_table(
+            self.window, 'Для применения отмеченных материалов \nнапишите Да/Нет в поле ввода.',
+            dict_or_list=data, func_oform_tbl=self.oform_preview_mats_tbl,
+            ExtendedSelection=False, return_entire=True,
+            line_edit_default_value='Нет', on_confirm=self.on_confirm, confirm_enter_in_field_only=True,
+        )
+        if not isinstance(text, str) or text.strip().lower() != 'да':
             return self.get_tk_without_mats()
         else:
             return self.get_tk_with_user_changes(data)
