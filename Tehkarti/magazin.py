@@ -87,7 +87,7 @@ class PreviewMaterials:
     def get_tk_with_user_changes(self, changes: list[dict]):
         cp_tk = copy.deepcopy(self.list_operations)
         changes_by_row = {}
-        for item in changes:
+        for item in sorted(changes, key=lambda mat: int(mat['Col']), reverse=True):
             row_idx = int(item['Row'])
             col_idx = int(item['Col'])
             changes_by_row.setdefault(row_idx, {})[col_idx] = item

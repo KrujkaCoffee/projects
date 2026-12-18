@@ -1,5 +1,6 @@
 import pprint
 import weakref # 11.06.2026
+from decimal import Decimal, InvalidOperation
 
 from PyQt5 import QtWidgets, QtCore, QtGui
 from PyQt5.QtWinExtras import QtWin
@@ -297,6 +298,7 @@ class mywindow(QtWidgets.QMainWindow):
         # ================trees======================
         tree = self.ui.tree
         tree.setColumnCount(3)
+        tree.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         tree.headerItem().setText(0, QtCore.QCoreApplication.translate("MainW", "Элемент"))
         tree.headerItem().setText(1, QtCore.QCoreApplication.translate("MainW", "Документ"))
         tree.headerItem().setText(2, QtCore.QCoreApplication.translate("MainW", "№"))
@@ -307,7 +309,7 @@ class mywindow(QtWidgets.QMainWindow):
         tree.setFocusPolicy(15)
         # tree.itemPressed.connect(self.obnovit_param_tablic)
         tree.doubleClicked.connect(self.spisok)
-        tree.itemSelectionChanged.connect(self.obnovit_param_tablic)
+        tree.currentItemChanged.connect(self.obnovit_param_tablic)
         #================TABLES======================
         self.ui.tbl_ii.horizontalScrollBar().valueChanged.connect(
             self.ui.tbl_ii_filtr.horizontalScrollBar().setValue)
@@ -319,6 +321,12 @@ class mywindow(QtWidgets.QMainWindow):
         tab_op.cellChanged.connect(self.cvet_knopki)
         tab_op.cellActivated.connect(self.cvet_knopki)
         CQT.set_color_sort_cell_table_c(tab_op)
+        self.selected_operation_time = QtWidgets.QLabel(self.ui.statusbar)
+        self.ui.statusbar.addPermanentWidget(self.selected_operation_time)
+        self.selected_operation_time.hide()
+        tab_op.selectionModel().selectionChanged.connect(self.update_selected_operation_time)
+        tab_op.cellChanged.connect(self.update_selected_operation_time_on_edit)
+        self.ui.tabWidget.currentChanged.connect(self.update_selected_operation_time)
 
 
         tab2 = self.ui.tap_per
@@ -452,7 +460,6 @@ class mywindow(QtWidgets.QMainWindow):
         butt_down.clicked.connect(self.tree_vniz)
 
         butt_copy = self.ui.pushButton_Copy
-        self.copy_is_approve = False
         butt_copy.clicked.connect(self.tree_copy)
 
         butt_paste = self.ui.pushButton_Paste
@@ -595,7 +602,7 @@ class mywindow(QtWidgets.QMainWindow):
         # self.ui.pushButton_view_doc.clicked.connect(self.opn_doc)
 
         self.operation_docs = TOD.OperationDocs(window=self, main_tbl=self.ui.tbl_operation_docs)
-        self.ui.tree.itemSelectionChanged.connect(self.operation_docs.fill_docs_table)
+        self.ui.tree.currentItemChanged.connect(self.operation_docs.fill_docs_table)
         self.ui.pushButton_prosm_doc.clicked.connect(self.operation_docs.show_modal)
         CMS.connect_manuals(self)
 
@@ -936,32 +943,23 @@ class mywindow(QtWidgets.QMainWindow):
                         self.tree_paste_buf_n(self.ui.t_buff_0)
                 if int(e.modifiers()) == 100663296:# ctrl+shift
                     if e.key() == 33:
-                        self.tree_copy_buf_n(self.ui.t_buff_1)
-                        self.sohran_buff(1, self.ui.t_buff_1)
+                        self.tree_copy_buf_n(self.ui.t_buff_1, 1)
                     if e.key() == 50:
-                        self.tree_copy_buf_n(self.ui.t_buff_2)
-                        self.sohran_buff(2, self.ui.t_buff_2)
+                        self.tree_copy_buf_n(self.ui.t_buff_2, 2)
                     if e.key() == 35 or e.key() == 8470:
-                        self.tree_copy_buf_n(self.ui.t_buff_3)
-                        self.sohran_buff(3, self.ui.t_buff_3)
+                        self.tree_copy_buf_n(self.ui.t_buff_3, 3)
                     if e.key() == 36 or e.key() == 59:
-                        self.tree_copy_buf_n(self.ui.t_buff_4)
-                        self.sohran_buff(4, self.ui.t_buff_4)
+                        self.tree_copy_buf_n(self.ui.t_buff_4, 4)
                     if e.key() == 37:
-                        self.tree_copy_buf_n(self.ui.t_buff_5)
-                        self.sohran_buff(5, self.ui.t_buff_5)
+                        self.tree_copy_buf_n(self.ui.t_buff_5, 5)
                     if e.key() == 94:
-                        self.tree_copy_buf_n(self.ui.t_buff_6)
-                        self.sohran_buff(6, self.ui.t_buff_6)
+                        self.tree_copy_buf_n(self.ui.t_buff_6, 6)
                     if e.key() == 38 or e.key() == 63:
-                        self.tree_copy_buf_n(self.ui.t_buff_7)
-                        self.sohran_buff(7, self.ui.t_buff_7)
+                        self.tree_copy_buf_n(self.ui.t_buff_7, 7)
                     if e.key() == 42:
-                        self.tree_copy_buf_n(self.ui.t_buff_8)
-                        self.sohran_buff(8, self.ui.t_buff_8)
+                        self.tree_copy_buf_n(self.ui.t_buff_8, 8)
                     if e.key() == 40:
-                        self.tree_copy_buf_n(self.ui.t_buff_9)
-                        self.sohran_buff(9, self.ui.t_buff_9)
+                        self.tree_copy_buf_n(self.ui.t_buff_9, 9)
                 if int(e.modifiers()) == QtCore.Qt.ControlModifier:
                     if e.key() == 49:
                         self.tree_paste_buf_n(self.ui.t_buff_1)
@@ -2365,73 +2363,100 @@ class mywindow(QtWidgets.QMainWindow):
         self.zapoln_tree_spiskom(spisok)
         CQT.highlight_tree_values_c(self.ui.tree, 3, kod)
 
+    @staticmethod
+    def tree_branch_end(rows, start):
+        level = rows[start][20]
+        end = start + 1
+        while end < len(rows) and rows[end][20] > level:
+            end += 1
+        return end
+
+    def selected_tree_ranges(self, rows):
+        ranges = []
+        end = 0
+        items = QtWidgets.QTreeWidgetItemIterator(self.ui.tree)
+        for start in range(len(rows)):
+            if start >= end and items.value().isSelected():
+                end = self.tree_branch_end(rows, start)
+                ranges.append((start, end))
+            items += 1
+        return ranges
+
     @CQT.onerror
     def tree_del(self,*args):
-        rez = CQT.msgboxgYN('Точно удалить?')
-        if rez == False:
+        if self.ogr_rezim():
             return
         tree = self.ui.tree
-        item = tree.currentItem()
-        spisok = CQT.list_from_tree_c(tree)
-        cur_str = self.ui.tree.currentItem().text(3)
-        if item == None:
+        rows = CQT.list_from_tree_c(tree)
+        ranges = self.selected_tree_ranges(rows)
+        if not ranges:
             return
-        obr = item.text(3)
-        ur = item.text(20)
-        flag = False
-        spisok_tmp = spisok.copy()
-        for i in range(0, len(spisok)):
-            if obr == spisok[i][3]:
-                spisok_tmp.remove(spisok[i])
-                flag = True
-                for j in range(i + 1, len(spisok)):
-                    if int(ur) < int(spisok[j][20]):
-                        spisok_tmp.remove(spisok[j])
-                    else:
-                        break
-            if flag:
-                break
-        self.zapoln_tree_spiskom(spisok_tmp)
-        CQT.highlight_tree_values_c(self.ui.tree, 3, cur_str, -1)
+        if not CQT.msgboxgYN(f'Удалить выбранные элементы ({len(ranges)}) вместе с их вложенными элементами?'):
+            return
+        for start, end in reversed(ranges):
+            del rows[start:end]
+        self.zapoln_tree_spiskom(rows)
+        if rows:
+            CQT.highlight_tree_number_c(tree, max(1, ranges[0][0]))
+        self.mark_tk_modified_status()
 
     @CQT.onerror
     def tree_paste(self,*args):
-        buf = self.ui.t_buff_0
-        if self.ui.tree.currentItem() == None:
-            cur_str = 'Т1'
-        else:
-            cur_str = self.ui.tree.currentItem().text(3)
-        self.tree_paste_buf_n(buf)
-        CQT.highlight_tree_values_c(self.ui.tree, 3, cur_str)
-        return
+        self.tree_paste_buf_n(self.ui.t_buff_0)
 
     @CQT.onerror
     def tree_copy(self,*args):
-        self.copy_is_approve = self.is_valid_row_approve()
-        buf = self.ui.t_buff_0
-        self.tree_copy_buf_n(buf)
-        return
+        self.tree_copy_buf_n(self.ui.t_buff_0)
+
+    def tree_paste_position(self, rows, item, level):
+        if not rows:
+            if level == '0':
+                return 0
+            CQT.msgbox('Создайте технологическую карту перед вставкой операций или переходов.')
+            return
+        if item is None:
+            CQT.msgbox('Выберите место вставки в дереве.')
+            return
+        while item.text(20) > level:
+            item = item.parent()
+        if level == '2' and item.text(20) == '0':
+            CQT.msgbox('Выберите операцию или переход для вставки переходов.')
+            return
+        start = next(index for index, row in enumerate(rows) if row[3] == item.text(3))
+        if item.text(20) < level:
+            return start + 1
+        return self.tree_branch_end(rows, start)
 
     @CQT.onerror
     def tree_paste_buf_n(self, obj):
+        if self.ogr_rezim() or obj.rowCount() == 0:
+            return
         tree = self.ui.tree
         item = tree.currentItem()
-        buf = obj
-        if item == None:
-            cur_str = ""
-        else:
-            cur_str = self.ui.tree.currentItem().text(3)
         spisok = CQT.list_from_tree_c(tree)
-        if item == None and len(spisok) != 0:
+        tmp = CQT.list_from_wtabl_c(obj)
+        if any(len(row) < 21 or row[20] not in ('0', '1', '2') for row in tmp):
+            CQT.msgbox('Структура элементов в буфере некорректна.')
             return
-        if buf.rowCount() == 0:
+        level = tmp[0][20]
+        previous_level = int(level)
+        for row in tmp:
+            current_level = int(row[20])
+            if row[20] < level or current_level > previous_level + 1:
+                CQT.msgbox('В буфере есть элементы без родительского узла.')
+                return
+            previous_level = current_level
+        position = self.tree_paste_position(spisok, item, level)
+        if position is None:
             return
-        tmp = CQT.list_from_wtabl_c(buf)
+        cur_str = item.text(3) if item is not None else 'Т1'
         mat_preview = MAGAZ.PreviewMaterials(self, tmp)#20.06.25 ( по задаче 100055627 )
         tmp = mat_preview.call_preview_table()
-        if not hasattr(self,'dse_nn_from_copy') or self.dse_nn_from_copy != self.dse_nn:
+        source_dse = obj.property('tk_copy_dse')
+        source_approved = obj.property('tk_copy_approved')
+        if source_dse is None or source_dse != self.dse_nn:
             for i in range(len(tmp)):
-                if not self.copy_is_approve:
+                if not source_approved:
                     if tmp[i][20] == '0':
                         tmp[i][14] = ""
                     if tmp[i][20] == '1':
@@ -2449,56 +2474,35 @@ class mywindow(QtWidgets.QMainWindow):
                 else:
                     if tmp[i][20] == '1':
                         tmp[i][15] = ""
-        if len(spisok) == 0:
-            spisok = tmp
-            self.zapoln_tree_spiskom(spisok)
-            return
-        tmp_ur = tmp[0][20]
-        obr = item.text(3)
-        ur = item.text(20)
-        metka = len(spisok)
-        flag = False
-        for i in range(0, len(spisok)):
-            if obr == spisok[i][3]:
-                for j in range(i + 1, len(spisok)):
-                    if int(tmp_ur) >= int(spisok[j][20]):
-                        metka = j
-                        flag = True
-                        break
-            if flag:
-                break
-        n = 0
-        for i in range(len(tmp)):
-            if tmp[i][20] == '1' or tmp[i][20] == '2':
-                tmp[i][7] = '*'
-            # if tmp[i][20] == '1':
-            #     tmp[i][10] = '' # ""#20.06.25 ( по задаче 100055627 )
-
-            tmp[i][15] = ''
-            tmp[i][1] = ''
-            spisok.insert(metka + n, tmp[i])
-            n += 1
+        if spisok:
+            for row in tmp:
+                if row[20] in ('1', '2'):
+                    row[7] = '*'
+                row[15] = ''
+                row[1] = ''
+        spisok[position:position] = tmp
         self.zapoln_tree_spiskom(spisok)
         CQT.highlight_tree_values_c(self.ui.tree, 3, cur_str)
+        self.mark_tk_modified_status()
 
     @CQT.onerror
-    def tree_copy_buf_n(self, obj):
-        tree = self.ui.tree
-        item = tree.currentItem()
-        buf = obj
-        if item == None:
+    def tree_copy_buf_n(self, obj, slot=None):
+        if self.ogr_rezim():
             return
-        obr = item.text(3)
-        ur = item.text(20)
-        tmp = []
-        spisok = CQT.list_from_tree_c(tree)
-        for i in range(0, len(spisok)):
-            if obr in spisok[i][3]:
-                tmp.append("|".join(spisok[i]))
-        isp_n_k = 0
-        CQT.fill_wtabl_old_c(mywindow, tmp, buf, isp_n_k, 0, (), (), 200, False, "|", 5)
-        self.dse_nn_from_copy = copy.deepcopy(self.dse_nn)
-        return
+        rows = CQT.list_from_tree_c(self.ui.tree)
+        ranges = self.selected_tree_ranges(rows)
+        if not ranges:
+            return
+        if len({rows[start][20] for start, _ in ranges}) > 1:
+            CQT.msgbox('Скопируйте операции вместе с их переходами одним набором, а переходы - другим.')
+            return
+        copied_rows = [row for start, end in ranges for row in rows[start:end]]
+        CQT.fill_wtabl(copied_rows, obj, styleSheet=CQT.MES_CSS, hide_head_column=True,
+                       hide_head_rows=True, auto_type=False, selectionMode='NoSelection', height_row=15)
+        obj.setProperty('tk_copy_dse', self.dse_nn)
+        obj.setProperty('tk_copy_approved', self.is_valid_row_approve())
+        if slot is not None:
+            self.sohran_buff(slot, obj)
 
     @CQT.onerror
     def resizeEvent(self, event):
@@ -2547,6 +2551,8 @@ class mywindow(QtWidgets.QMainWindow):
     @CQT.onerror
     def tree_vverh(self,*args):
         tree = self.ui.tree
+        if len(tree.selectedItems()) != 1:
+            return
 
         tci = tree.currentItem()
         if tci == None:
@@ -2560,6 +2566,8 @@ class mywindow(QtWidgets.QMainWindow):
     @CQT.onerror
     def tree_vniz(self,*args):
         tree = self.ui.tree
+        if len(tree.selectedItems()) != 1:
+            return
         tci = tree.currentItem()
         obr = tci.text(3)
         ur = tci.text(20)
@@ -3218,6 +3226,7 @@ class mywindow(QtWidgets.QMainWindow):
         tree = self.ui.tree
         item = tree.currentItem()
         if item == None:
+            self.ui.tab_op.setRowCount(0)
             return
         level_c = item.text(20)
 
@@ -3531,6 +3540,39 @@ class mywindow(QtWidgets.QMainWindow):
         # tabl_doc.horizontalHeader().setStretchLastSection(True)
         tabl_doc.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.Stretch)
 
+    def update_selected_operation_time_on_edit(self, row, column):
+        if column == CQT.num_col_by_name_c(self.ui.tab_op, 'Тшт.'):
+            self.update_selected_operation_time()
+
+    def update_selected_operation_time(self, *args):
+        label = self.selected_operation_time
+        if self.ui.tabWidget.currentWidget() is not self.ui.tab_edit_TK:
+            label.hide()
+            return
+        table = self.ui.tab_op
+        column = CQT.num_col_by_name_c(table, 'Тшт.')
+        if column is None:
+            label.hide()
+            return
+        values = []
+        for row in {index.row() for index in table.selectedIndexes()}:
+            item = table.item(row, column)
+            if item is None:
+                continue
+            text = item.text().strip().lstrip(CMS.Techkards.UNRECALC_MARK).replace(',', '.')
+            try:
+                value = Decimal(text)
+            except InvalidOperation:
+                continue
+            if value.is_finite():
+                values.append(value)
+        if not values:
+            label.hide()
+            return
+        total = format(sum(values).normalize(), 'f').replace('.', ',')
+        label.setText(f'Сумма Тшт. по выделенным строкам: {total} мин')
+        label.show()
+
     @CQT.onerror
     def obnovit_param_tabl_oper(self):
         tabl = self.ui.tab_op
@@ -3581,7 +3623,8 @@ class mywindow(QtWidgets.QMainWindow):
                     spisok[currentItem.text(3)] = sp
             if level_c == 1:
                 if currentItem.text(currentItem.columnCount() - 1) == "1":
-                    if kod_par in currentItem.text(3):
+                    code = currentItem.text(3)
+                    if not kod_par or code == kod_par or code.startswith(kod_par + '-'):
                         sp = []
                         for i in range(0, currentItem.columnCount()):
                             sp.append(currentItem.text(i))
