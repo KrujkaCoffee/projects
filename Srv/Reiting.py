@@ -1,5 +1,6 @@
 ﻿import contextlib
 import logging
+import os
 import builtins
 import ipaddress
 import subprocess
@@ -2761,6 +2762,7 @@ class FinishDay():
 
 
 t24h = IntervalTrigger('раз в 24ч', interval_min=24 * 60, charged=True) # каждые 24 часа обновление
+t24h_b24_kt = IntervalTrigger('реестр выгрузок КТ Битрикс24', interval_min=24 * 60)
 t2h  = IntervalTrigger('раз в 2ч',  interval_min=2 * 60) # каждые 2 часа обновление
 t30m = IntervalTrigger('раз в 30м', interval_min=30) # каждые 0.5 часа обновление
 t10m = IntervalTrigger('раз в 10м', interval_min=10) # каждые 10 мин обновление
@@ -2776,6 +2778,7 @@ update_organization_structure()
 finish_day_o = FinishDay() #«ровно один раз за ночь, рестарт не страшен, пропуск ночи — страшен».
 while True:
     t24h.tick(vrem/60) #«раз в 24ч от последнего выстрела, рестарт сбрасывает прогресс, пропуск окна переживается»
+    t24h_b24_kt.tick(vrem/60)
     t2h.tick(vrem/60)
     t30m.tick(vrem/60)
     t10m.tick(vrem/60)
@@ -2786,6 +2789,25 @@ while True:
     current_hour = datetime.now().hour
     try:
         finish_day_o.processing(current_hour) #Приостановка групповых и одиночных нарядов
+
+        if (
+            CFG.app_constants.IS_SERVER
+            and os.environ.get('B24_KT_MONTH_ENABLED') == '1'
+            and t24h_b24_kt.is_due_and_consume()
+        ):
+            output_dir = os.environ.get('B24_KT_MONTH_OUTPUT_DIR')
+            if not output_dir:
+                logger.warning('Реестр КТ Битрикс24: нужен B24_KT_MONTH_OUTPUT_DIR')
+            else:
+                try:
+                    from Srv.b24_kt_month import export_month
+
+                    result = export_month(output_dir=output_dir)
+                    logger.info('Реестр КТ Битрикс24: %s, путь %s, срез %s',
+                                result.status, result.path, result.through)
+                except Exception as error:
+                    # ERROR triggers ErrorRequestHandler and a second Bitrix24 request.
+                    logger.warning('Реестр КТ Битрикс24: выгрузка пропущена (%s).', type(error).__name__)
 
         if t10m.is_due_and_consume():
             print(f'#==={F.now()}====#')
