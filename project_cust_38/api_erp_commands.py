@@ -265,6 +265,68 @@ def is_validate_wet_response(api_response: tuple[int, dict | None]) -> bool:
     return False
 
 
+def get_access_log_of_commercial_secrets(
+    date_from: str,
+    date_to: str,
+    erp_base_name: str = "ERP", #"ERP_MES1",
+):
+    """
+    Запрашивает журнал доступа КТ за период.
+
+    Параметры:
+        date_from : str  — 'YYYY-MM-DD' (обязательный, начало периода)
+        date_to   : str  — 'YYYY-MM-DD' (обязательный, конец периода)
+        erp_base_name : str — имя базы 1С (по умолчанию 'ERP')
+
+    Возвращает:
+        list[dict] — список словарей (строки реестра)
+    """
+    headers = dict(Accept='application/json')
+    params = {
+        "dateFrom": date_from,   # 'YYYY-MM-DD'
+        "dateTo":   date_to,     # 'YYYY-MM-DD'
+     }
+
+    url = f'{CFG.Config.project.ERB_BASE_URL}/{erp_base_name}/ru_RU/hs/mes/sysexchange/v1/access_log/none'
+    response = requests.get(url, json={}, headers=headers, params=params, auth=(USER_ERP, PASS_ERP))
+    if response.status_code == 200:
+        return response.status_code, JS.loads(F.convert_binary_to_data(response.content))
+    else:
+        return response.status_code, F.convert_binary_to_data(response.content)
+
+def get_register_of_commercial_secrets(
+    date_from: str,
+    date_to: str,
+    types = '',
+    limit = -1,
+    erp_base_name: str = "ERP", #"ERP_MES1",#"ERP",
+):
+    """
+    Запрашивает реестр КТ за период.
+
+    Параметры:
+        date_from : str  — 'YYYY-MM-DD' (обязательный, начало периода)
+        date_to   : str  — 'YYYY-MM-DD' (обязательный, конец периода)
+        erp_base_name : str — имя базы 1С (по умолчанию 'ERP')
+
+    Возвращает:
+        list[dict] — список словарей (строки реестра)
+    """
+    headers = dict(Accept='application/json')
+    params = {
+        "dateFrom": date_from,   # 'YYYY-MM-DD'
+        "dateTo":   date_to,     # 'YYYY-MM-DD'
+        "limit":    limit,        # -1 = все строки без ограничения
+        "types":    types,          # "" = все типы (Документ, Справочник, Отчет, РС, РН)
+    }
+
+    url = f'{CFG.Config.project.ERB_BASE_URL}/{erp_base_name}/ru_RU/hs/mes/sysexchange/v1/registry/none'
+    response = requests.get(url, json={}, headers=headers, params=params, auth=(USER_ERP, PASS_ERP))
+    if response.status_code == 200:
+        return response.status_code, JS.loads(F.convert_binary_to_data(response.content))
+    else:
+        return response.status_code, F.convert_binary_to_data(response.content)
+
 def get_enum(name_enum:str, erp_base_name: str = 'ERP'):
     headers = dict(Accept='application/json')
     params = dict()
@@ -287,6 +349,30 @@ class Autentication1C:
         self.login:str = login
         self.password:str = password
         self.rootURL:str = rootURL#/ru_RU/hs/mes/sysexchange/v1/wet_request/none
+
+class AnswerERP():
+    def __init__(self):
+        self.status_code:int = 200
+        self.data:dict = None,
+        self.errors:list = []
+
+    @property
+    def error(self)->bool:
+        return self.status_code != 200
+
+    @property
+    def errors_str(self)->str:
+        if isinstance(self.errors, list):
+            return '; '.join(self.errors)
+        return ''
+
+def post_wet_code(text: str, erp_base_name: str|None = None, **kwargs)->AnswerERP:
+    return _post_wet_code(text=text,
+                         aut = Autentication1C(CFG.Config.user_config.ERP_base if erp_base_name is None
+                                               else CFG.Erp_base(erp_base_name,CFG.Config.project.db_users) ,
+                                               USER_ERP,PASS_ERP,
+                                               f'/ru_RU/hs/mes/sysexchange/v1/wet_code/none'
+                                               ), kwargs=kwargs)
 
 def get_wet_request(text: str, refs: Refs_wet | None = None, lazy_method_huours=0, **kwargs):
     return _get_wet_request_base(text=text, refs=refs, lazy_method_huours=lazy_method_huours,
@@ -469,6 +555,51 @@ def _get_wet_request_base(text: str, refs: Refs_wet | None = None, lazy_method_h
             logger.debug(f'    restored_old_data')
             return 200, old_data_db
         return response.status_code, None
+def _post_wet_code(text: str,  aut: Autentication1C = None,
+                         **kwargs)->AnswerERP:
+    start = F.now('')
+    logger.debug('')
+    logger.debug(f'---------------')
+    logger.debug(f'{start} wet_code start: {text}')
+
+
+    headers = dict(Accept='application/json')
+    params = dict()
+    dict_data = dict()
+    dict_data['text'] = text
+
+    url = f'{CFG.Config.project.ERB_BASE_URL}/{aut.base.name
+            }{aut.rootURL}'
+
+    ans_o = AnswerERP()
+    try:
+        response = requests.post(url, json=dict_data, headers=headers, params=params, auth=(aut.login, aut.password))
+    except:
+        logger.debug(f'wet_code end err (Code: None) resp {(F.now('')  - start).total_seconds()}')
+        ans_o.status_code = 408
+
+        return ans_o
+    if response.status_code == 200:
+        ans_o.data = JS.loads(F.convert_binary_to_data(response.content))
+
+        logger.debug(f'wet_code end {(F.now('') - start).total_seconds()}')
+        return ans_o
+    else:
+        logger.debug(f'wet_code end err (Code: {response.status_code}) answ {(F.now('') - start).total_seconds()}')
+        try:
+            rez = F.convert_binary_to_data(response.content)
+            if isinstance(rez, str):
+                try:
+                    rez = JS.loads(rez)
+                except:
+                    pass
+                if isinstance(rez, dict):
+                    rez = rez['Ошибки']
+        except:
+            rez = None
+        ans_o.status_code = response.status_code
+        ans_o.errors = rez
+        return ans_o
 
 def get_wet_request_result(text: str, refs: Refs_wet | None = None, lazy_method_huours=0, msg_err ='None', **kwargs)->None|list[dict]:
     key, res = get_wet_request(text=text, refs=refs, lazy_method_huours=lazy_method_huours,kwargs=kwargs)

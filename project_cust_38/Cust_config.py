@@ -17,7 +17,7 @@ except:
     print(f'Cust_config err import QtWidgets')
 import project_cust_38.Cust_Functions as F
 import project_cust_38.Cust_SQLite as CSQ
-
+import project_cust_38.Constants as APP_CONSTS
 try:
     from project_cust_38 import Cust_Qt as CQT
 except:
@@ -1388,6 +1388,7 @@ class Config(metaclass=ConfigMeta):  # 18.08.25
     table_runtime: TableRuntimePolicy = TableRuntimePolicy()
     project: ProjectConfig = ProjectConfig()
     app: AppConfig = AppConfig()
+    app_constants: APP_CONSTS.CFG = APP_CONSTS.CFG
     user_config: User_config = User_config(common_config=project)  # 18.07.25
     app_args: dict = F.parse_args(sys.argv)
     place: Place = Place(dev=user_config.is_developer)

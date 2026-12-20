@@ -588,8 +588,21 @@ class _SimpTemplateAliases(dict[str, AttrInfo]):
     def to_alias_map(self) -> dict[str, str]:
         return {name: it.alias for name, it in self.items()}
 
-    def to_ui_alias_map(self) -> dict[str, str]:
-        return {name: it.alias_ui for name, it in self.items()}
+    def _header(self)->list[str]:
+        return list(self.keys())
+
+    def _ui_alias_header(self)->list[str]:
+        return [it.alias_ui for name, it in self.items()]
+
+    def to_ui_alias_map(self,hide_invisble:bool=False) -> dict[str, str]:
+        """
+            Возвращает алиасы с "_"... если visible=False
+        """
+        return {name: it.alias_ui for name, it in self.items() if (it.visible if hide_invisble else True)}
+
+    @property
+    def _is_empty(self) -> bool:
+        return len(self) == 0
 
     def __repr__(self) -> str:
         parts = []
@@ -697,7 +710,7 @@ class _SimpMeta(_SubscribeChangeMngr,SimpleNamespace, metaclass=_Meta):#моде
     DICT_ALIASES:ClassVar[_SimpTemplateAliases] = _SimpTemplateAliases()
     _DEFAULT_UID_ATTR_NAME = '_my_uid'
     connect_manager_o:'_ConnectTblMngr'
-
+    _SYSTEM_ATTRS = {'_change_links'}
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         uid_name = type(self).uid_attr_name()  # всегда str
@@ -741,10 +754,6 @@ class _SimpMeta(_SubscribeChangeMngr,SimpleNamespace, metaclass=_Meta):#моде
         return getattr(self, self.uid_name, None)
 
 
-
-
-
-
     @classmethod
     def uid_attr_name(cls) -> str:
         # 1) явное объявление — своё или унаследованное
@@ -773,8 +782,8 @@ class _SimpMeta(_SubscribeChangeMngr,SimpleNamespace, metaclass=_Meta):#моде
     def prepare(it:dict)->dict:
         return it
 
-    def to_dict(self) -> dict:
-        return dict(vars(self))
+    def to_dict(self,show_invisible:bool=True) -> dict:
+        return {k: v for k, v in dict(vars(self)).items() if k not in self._SYSTEM_ATTRS and (True if show_invisible else self.DICT_ALIASES[k].visible)}
 
 TS = TypeVar("TS", bound=_SimpMeta)
 
@@ -827,8 +836,15 @@ class ObjectSpace( Generic[TS]):#контейнер элементов.
         uid = getattr(it, self.uid_name, None)
         if uid is None:
             raise ValueError(f'add_elems err: elem (it) has not uid')
-        it.subscribe(self.connect_manager_o.on_row_changed)
+        if hasattr(self, 'connect_manager_o'):
+            it.subscribe(self.connect_manager_o.on_row_changed)
         self._dict_elems[uid] = it
+        if self.DICT_ALIASES._is_empty:
+            self.DICT_ALIASES = it.DICT_ALIASES
+
+    def add_elems_listdict(self,list_objs: list[dict]):
+        for it in list_objs:
+            self.add_elem(self.obj_cls._from_dict(it))
 
     def add_elems(self,list_objs: list[TS]):
         for it in list_objs:
@@ -841,7 +857,8 @@ class ObjectSpace( Generic[TS]):#контейнер элементов.
     def get_by_uid(self,name:str|int)->TS:
         return self._dict_elems[name]
 
-
+    def to_list_dict(self,show_invisible:bool=True)->list[dict]:
+        return [it.to_dict(show_invisible=show_invisible) for it in self._dict_elems.values()]
 
 
 #18.08.25
@@ -966,19 +983,22 @@ class StatisticDecorator:
 
 class Cust_path:
     def __init__(self, path: str):
-        if not isinstance(path,str):
+        if not isinstance(path, str):
             try:
                 path = str(Cust_path(path.__file__).parent)
-            except:
+            except Exception:
                 raise Exception(f'Cant convert to string type "{path}" of class:')
 
         self.original = path
-        self.path_str = self._normalize(path)
-        self.path = pathlib.Path(self.path_str)
+        self.path = pathlib.Path(self._normalize(path))
+
+    @property
+    def path_str(self) -> str:
+        """Строковое представление текущего пути (всегда синхронизировано с self.path)."""
+        return str(self.path)
 
     def clean_and_normalize_path_part(self):
-        self.path_str = clean_and_normalize_path_part(self.path_str)
-        self.path = pathlib.Path(self.path_str)
+        self.path = pathlib.Path(clean_and_normalize_path_part(str(self.path)))
 
     def as_raw_literal(self) -> str:
         return f'"{str(self.path)}"'
@@ -991,22 +1011,23 @@ class Cust_path:
         C:/temp/test.txt -> C:/temp/new.txt
         """
         self.path = self.path.with_name(new_name)
-        self.path_str = str(self.path)
-        
+
     @staticmethod
     def _normalize(path: str) -> str:
-        """
-        Превращает '\\\\1cv8\\\\common\\\\1cestart.exe'
-        в '1cv8\\common\\1cestart.exe'
-        и убирает двойные слеши.
-        """
         if not path:
             return ""
 
-        # убираем экранирование типа '\\\\'
+        # 1. Убираем экранирование '\\' (два бэкслеша -> один)
         cleaned = path.replace('\\\\', '\\')
 
-        # нормализуем разделители под текущую ОС
+        # 2. Схлопываем повторяющиеся прямые слэши (кроме UNC //server)
+        cleaned = re.sub(r'(?<!^)(?<!:)/{2,}', '/', cleaned)
+
+        # 3. Схлопываем повторяющиеся бэкслеши — через функцию,
+        #    чтобы не мучиться с экранированием в replacement
+        cleaned = re.sub(r'\\{2,}', lambda m: '\\', cleaned)
+
+        # 4. Нормализуем под текущую ОС
         cleaned = os.path.normpath(cleaned)
 
         return cleaned
@@ -1061,6 +1082,52 @@ class Cust_path:
     @property
     def parent(self) -> pathlib.Path:
         return self.path.parent
+
+    def join(self, *parts: str) -> "Cust_path":
+        """
+        Добавляет части к пути и возвращает новый Cust_path.
+        Если последняя часть выглядит как файл (есть расширение) —
+        проверяет, что это не существующая папка.
+
+        Пример:
+            Cust_path("C:/temp").join("sub", "file.txt")
+            -> C:/temp/sub/file.txt
+        """
+        if not parts:
+            return Cust_path(str(self.path))
+
+        # 1. Нельзя join'ить к файлу
+        if self.path.exists() and self.path.is_file():
+            raise NotADirectoryError(
+                f"Нельзя добавить часть к файлу: {self.path}"
+            )
+
+        new_path = self.path.joinpath(*parts)
+
+        # 3. Проверка результата
+        if new_path.exists():
+            return Cust_path(str(new_path))
+
+        last_ext = pathlib.Path(str(parts[-1])).suffix
+        if last_ext:
+            # ожидается файл — родитель должен быть директорией
+            if new_path.parent.exists() and not new_path.parent.is_dir():
+                raise NotADirectoryError(
+                    f"Родитель не директория: {new_path.parent}"
+                )
+        else:
+            # ожидается папка — не должна быть занята файлом
+            if new_path.exists() and new_path.is_file():
+                raise NotADirectoryError(
+                    f"Ожидалась директория, найден файл: {new_path}"
+                )
+
+        return Cust_path(str(new_path))
+
+
+    def __truediv__(self, other: str) -> "Cust_path":
+        """Позволяет: Cust_path('C:/temp') / 'file.txt'"""
+        return self.join(other)
 
     def __str__(self):
         return str(self.path)
@@ -2093,6 +2160,7 @@ def dateStrToStr(date, format=None,format_out="%Y-%m-%d",onerror='None')->str|DT
                    "%d.%m.%Y %H:%M:%S",
                    "%d\n%m\n%y",
                    "ДАТАВРЕМЯ(%Y, %m, %d, %H, %M, %S)"
+                   "'%Y%m%d%H%M%S'"
                    }
     if date is None:
         raise TypeError(f'{str(date)} format err')
@@ -2283,7 +2351,7 @@ def start_of_day(dt):
     
 def start_end_dates_c(date: str = now(), format_in="%Y-%m-%d %H:%M:%S", vid: str = 'y', format_out="%Y-%m-%d %H:%M:%S"):
     """y,m,n,d"""
-    if format_in == '':
+    if format_in is None or format_in == '':
         today = date
     else:
         today = strtodate(date, format_in)
@@ -2305,7 +2373,7 @@ def start_end_dates_c(date: str = now(), format_in="%Y-%m-%d %H:%M:%S", vid: str
     if vid == 'd':
         nach = today.replace(hour=0, minute=0, second=0, microsecond=0)
         out = nach, nach + timedelta(days=1) - timedelta(seconds=1)
-    if format_out == '':
+    if format_out is None or format_out == '':
         return out
     else:
         return datetostr(out[0], format_out), datetostr(out[1], format_out)
@@ -2824,7 +2892,7 @@ def deploy_dict_c(
     return result
 
 def undeploy_dict_c(
-        dict_dicts: dict[dict],
+        dict_dicts: dict[Any,dict],
         name_key_column: str | tuple,
         value_name: str = 'value'
 ) -> list[dict]:
@@ -3160,11 +3228,11 @@ def microseconds_passed(dateTime:datetime.datetime,len_obj:int=None):
         print(
             f"Микросекунд: {numeric_to_str_separ(mcsec)}")
 
-def time_of_exec_func_c(funcd, *args):
+def time_of_exec_func_c(funcd, *args,**kwargs):
     tmp_time = DT.now()
 
-    def wrapper(*args):
-        rez = funcd(*args)
+    def wrapper(*args,**kwargs):
+        rez = funcd(*args,**kwargs)
         print(funcd.__name__ + ' ' + str(DT.now() - tmp_time))
         return rez
 
@@ -3455,6 +3523,9 @@ def hash_data(dict_data:dict)->str:
 
 def sep():
     return os.sep
+
+def path_sep():
+    return os.path
 
 
 def transliteration(text):
@@ -4168,53 +4239,77 @@ def parse_args(argv:list)->dict:
 
     
     
-def gen_class(sample: dict|list[dict], postfix: str = "dict") -> str:
+def gen_class(sample: dict|list[dict], postfix: str = "dict",include_connect_mngr:bool = False) -> str:
     if isinstance(sample, list):
         if sample:
             sample = sample[0]
         else:
             raise ValueError("Empty list")
-    
+    mngr_prefix = "" if not include_connect_mngr else "CQT.TableConnectMngr,"
     name = f"SimpCls{postfix[:1].upper() + postfix[1:]}"
-    lines = [
-        f"class {name}(F._SimpMeta):",
-    ]
+
     lines_aliases = []
+    lines_init_header = []
+    lines_init = []
+
     for k, v in sample.items():
         t = type(v).__name__
         if t == "NoneType":
             t = "None"
-        lines.append(f"    {k}: {t}")
-        lines_aliases.append(f'        "{k}" : "{k}"')
+        lines_init.append(f"        self.{k}: {t}|None = {k}")
+        lines_init_header.append(f"{k}:{t}=None")
+        lines_aliases.append(f'        "{k}" : F.AttrInfo(alias="{k}",visible=True,is_uid=False)')
+
+    lines = [
+        f"class {name}({mngr_prefix}F._SimpMeta):",
+
+    ]
+
     lines += [
         "",
-        
+        "    UID_ATTR_NAME = #None for gen_default or setup into DICT_ALIASES:dict[str,AttrInfo] ... is_uid = True\n",
+
     ]
     lines += [
-        "    DICT_ALIASES = {\n" +  ",\n".join(lines_aliases) + ",\n        }",
+        "    DICT_ALIASES:dict[str,F.AttrInfo] = {\n" +  ",\n".join(lines_aliases) + ",\n        }",
+        "",
+        "",
+    ]
 
+    lines += [
+        f"    def __init__(self,{", ".join(lines_init_header)}):",
+        f"        super().__init__()",
+        "",
+    ]
+    lines += [
+        f"{"\n".join(lines_init)} ",
+        "",
+        "",
     ]
 
     return "\n".join(lines)
 
 
-def gen_aliases(sample: dict|list[dict]|_SimpMeta):
-    if isinstance(sample, list):
-        sample = sample[0]
-    if isinstance(sample, _SimpMeta):
-        sample = sample.to_dict()
-    lines = [f'"{k}" : "{k}"' for k in sample.keys()]
-    return "DICT_ALIASES = {\n" +  ",\n".join(lines) + "\n}"
-
-
-
 def gen_object_space(
-    pair_name: str,
+    inner_cls: _SimpMeta,include_connect_mngr:bool = False
+) -> None:
+    """Печатает шаблон """
+    inner_cls_name = inner_cls.__name__
+    registry_name = f"{inner_cls_name}Space"
+    mngr_prefix = "" if not include_connect_mngr else "CQT.TableConnectMngr,"
+    rez = f"class {registry_name}({mngr_prefix}F.ObjectSpace[{inner_cls_name}]):\n" +\
+            f"    def __init__(self):\n" +\
+            f"        super().__init__({inner_cls_name})\n"
+
+    return rez
+
+def gen_store_object_space(
+    cls_name: str,
     *,
     fields: dict[str, str] | None = None,
 ) -> None:
     """Печатает шаблон value-object + registry для пары {pair_name} / {pair_name}_s."""
-    registry_name = f"{pair_name}_s"
+    registry_name = f"{cls_name}_s"
 
     if fields:
         body = "\n".join(f"    {name}: {typ}" for name, typ in fields.items())
@@ -4223,11 +4318,11 @@ def gen_object_space(
     rez = f"\n" + \
         f"\n" + \
         f"@dataclass(frozen=True)\n" +\
-        f"class {pair_name}:\n" +\
+        f"class {cls_name}:\n" +\
         f"{body}\n" +\
         f"\n" +\
         f"\n" +\
-        f"class {registry_name}(F.Registry[{pair_name}]):\n" +\
-        f"    _value_type = {pair_name}\n"
+        f"class {registry_name}(F.Registry[{cls_name}]):\n" +\
+        f"    _value_type = {cls_name}\n"
 
     return rez

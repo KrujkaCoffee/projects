@@ -92,8 +92,10 @@ class B24Sender(BaseSender):
         logging.error('[b24-chat]Ошибка отправки сообщения')
         return False
 
-    def send_msg_by_chat_id(self, chat_id: str, msg: str, attach = None,form_dict:dict=None,msg_bold:bool=False,basement_msg:str=None,
+    def send_msg_by_chat_id(self, chat_id: str|int, msg: str, attach = None,form_dict:dict=None,msg_bold:bool=False,basement_msg:str=None,
                             message_id: int = None) -> bool:
+        if isinstance(chat_id, int):
+            chat_id = f"chat{chat_id}"
         if msg_bold:
             msg = f'[B]{msg}[/B]'
         if form_dict:

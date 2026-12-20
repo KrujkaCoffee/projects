@@ -82,6 +82,7 @@ class GroupReport:
     text:str
     descr:str
     emo:str
+    hidden:bool = False
     
     def __str__(self):
         return self.text
@@ -104,9 +105,24 @@ class GroupsReport(str):
     OPERATIONS = GroupReport("OPERATIONS","Оперативный контроль и персонал","","🛠️")
     ANALYTICS = GroupReport("ANALYTICS","Аналитика и спецотчеты","","📊")
     ADVANCED_ANALYTICS = GroupReport("ADVANCED_ANALYTICS","Расширенная аналитика","","⚙️")
+    TECHNICAL = GroupReport("TECHNICAL","Технические отчеты","","🔧",True)
 
 
 DICT_VID_OTCH =  {
+    "access_log_commercial_secrets": {
+        "Название": 'Журнал доступа к КТ',
+        "Группа": GroupsReport.TECHNICAL,
+        "Примечание": "Для Аудита"
+    },"upload_dates_sign_KT": {
+        "Название": 'Загрузка в 1С дат подписи КТ',
+        "Группа": GroupsReport.TECHNICAL,
+        "Примечание": "Для Аудита"
+    },
+    "register_of_commercial_secrets": {
+        "Название": 'реестр коммерческой тайны',
+        "Группа": GroupsReport.TECHNICAL,
+        "Примечание": "Для Аудита"
+    },
     "compare_nomen_tnved_code": {
         "Название": 'Присвоение кодов ТН ВЭД номенклатуре в 1С',
         "Группа": GroupsReport.ANALYTICS,
@@ -636,6 +652,42 @@ def vibor_sort_c_report_c(self: mywindow, *args):
         self.ui.cmb_podrazdelenie.clear()
         self.ui.cmb_podrazdelenie.setDisabled(True)
         podrazdel_none(self)
+
+    if name_otch == 'upload_dates_sign_KT':
+        self.ui.cmb_podrazdelenie.setVisible(False)
+        self.ui.cmb_addit_sort_c_report.setVisible(False)
+        self.ui.fr_select_type.setVisible(False)
+
+
+        date_none(self)
+        podrazdel_none(self)
+
+    if name_otch == 'access_log_commercial_secrets':
+        self.ui.cmb_podrazdelenie.setVisible(False)
+        self.ui.cmb_addit_sort_c_report.setVisible(False)
+        self.ui.fr_select_type.setVisible(False)
+
+        self.ui.le_start_of_period.setText("2021-05-01 00:00:01")
+
+        konec = F.start_end_dates_c(F.now(""), '', 'm', "%Y-%m-%d %H:%M:%S")[0]
+
+        self.ui.le_end_of_period.setText(konec)
+
+        podrazdel_none(self)
+
+    if name_otch == 'register_of_commercial_secrets':
+        self.ui.cmb_podrazdelenie.setVisible(False)
+        self.ui.cmb_addit_sort_c_report.setVisible(False)
+        self.ui.fr_select_type.setVisible(False)
+
+        self.ui.le_start_of_period.setText("2021-05-01 00:00:01")
+
+        konec = F.start_end_dates_c(F.now(""), '', 'm', "%Y-%m-%d %H:%M:%S")[0]
+
+        self.ui.le_end_of_period.setText(konec)
+        podrazdel_none(self)
+
+
 
     if name_otch == 'compare_nomen_tnved_code':
         self.ui.cmb_podrazdelenie.setVisible(False)
@@ -1258,8 +1310,18 @@ def report_c(self: mywindow,hook_prog_bar=None,  *args):
         rez_spis, fnc_oform = product_acceptance(self, nach, konec)
 
     if report_name == 'compare_nomen_tnved_code':
-
         rez_spis, fnc_oform = compare_nomen_tnved_code(self,self.DTCLS.report_init_mngr.selected_uuid)
+
+    if report_name == 'upload_dates_sign_KT':
+        rez_spis, fnc_oform = upload_dates_sign_KT(self)
+
+    if report_name == 'access_log_commercial_secrets':
+        rez_spis, fnc_oform = access_log_commercial_secrets(self,nach_dt, konec_dt)
+
+
+    if report_name == 'register_of_commercial_secrets':
+        rez_spis, fnc_oform = register_of_commercial_secrets(self,nach_dt, konec_dt)
+
     if report_name == 'statistics_frequency_nomenclature':
         rez_spis, fnc_oform = statistics_frequency_nomenclature(self, nach_dt, konec_dt)
 
@@ -9155,6 +9217,379 @@ INNER JOIN пл_ко ON пл_ко."НомПл" = plan."Пномер"
     rez_list_plan.append(['' for _ in rez_list_plan[0]])
     return rez_list_plan
 
+def access_log_commercial_secrets(self,date_from_dt:DT,date_to_dt:DT=None) -> list[dict]:
+
+    rezult, dict_headers = generate_access_log_secrets()
+
+    PUT_KT = "O://ОБЩАЯ//Обмен//Реестр сведений КТ"
+    PUT_KT = "C://Users//a.belyakov//Work folders//Desktop//временная"
+    book_name = "1С_Журнал_доступа"
+    sheet_name = "Доступы"
+
+    book_info = save_data_to_book(rezult, PUT_KT, book_name, sheet_name,
+                            dict_headers)
+
+    info = f'{CEMOJ.СтатусыПроизводства.running} Журнал доступа КТ на {F.datetostr(date_to_dt, "%d.%m.%Y")} обновлен\n{book_info}'
+
+    def fnc_oform(tbl, *args):
+        t = CQT.TableContext(tbl)
+        t.tbl.setStyleSheet(CQT.MES_EDIT_CSS)
+        t.hide_if_not_dev(CFG, True)
+        for name_field in t.nf.keys():
+            if t.width(name_field) > 500:
+                t.set_width(name_field, 500)
+        for row in t.rows():
+            pass
+
+    self.autotype_report_table = True
+    self.DICT_ALIASES_FIELDS_REPORT = dict_headers
+
+    return rezult, fnc_oform
+
+def upload_dates_sign_KT(self) -> list[dict]:
+
+
+    class SimpClsDatesKT(F._SimpMeta):
+
+        UID_ATTR_NAME = None# None for gen_default or setup into DICT_ALIASES:dict[str,AttrInfo] ... is_uid = True
+
+        DICT_ALIASES: dict[str, F.AttrInfo] = {
+            "Сотрудник": F.AttrInfo(alias="Сотрудник", visible=True, is_uid=False),
+            "дата": F.AttrInfo(alias="дата", visible=True, is_uid=False),
+        }
+
+        SET_PROFS = {'-техн','аскройщ','швея'}
+
+        def __init__(self,Сотрудник,дата):
+            super().__init__()
+            self.wet_row = Сотрудник
+            list_name = Сотрудник.strip().replace('  ', ' ').split(' ')
+            self.list_name: list[str] | None = list_name[:3]
+            self.дата: DT | None = дата if isinstance(дата, DT) else None
+
+            self.second_name = None
+            self.name =None
+            self.father_name = None
+            self.inic_name = None
+            self.inic_father_name = None
+            self.method:str = None
+            self.ref_key = None
+            self.old_date_erp = None
+
+        def replace_sub_symbols(self,text)->str:
+            DICT_REPLACES = {'ё': 'е', 'Ё': 'Е'}
+            for k, v in DICT_REPLACES.items():
+                text = text.replace(k, v)
+            return text
+
+
+        def is_profession(self,text)->bool:
+            for it in self.SET_PROFS:
+                if it in text:
+                    return True
+            return False
+
+        @property
+        def is_full_fio(self):
+            if len(self.list_name) == 3:
+                if len(self.list_name[1]) > 2 and len(self.list_name[2]) > 2 and not self.is_profession(self.list_name[2]):
+                    return True
+
+        @property
+        def is_fio_inic(self):
+            if len(self.list_name) >= 2 and len(self.list_name[1]) == 4 and '.'  in self.list_name[1]:
+                return True
+
+        @property
+        def is_second_name_only(self):
+            if len(self.list_name) == 1:
+                return True
+
+        @property
+        def is_second_name_and_first_letter_name(self):
+            if len(self.list_name) == 2:
+                if len(self.list_name[1]) == 1 or '.' in self.list_name[1]:
+                    return True
+        @property
+        def is_second_name_and_name(self):
+            if len(self.list_name) == 2 and len(self.list_name[1]) >=2 and '.' not in self.list_name[1]:
+                return True
+
+        @property
+        def full_name(self)->str:
+            return  f'{self.second_name} {self.name} {self.father_name}'
+
+        @property
+        def inicials(self)->str:
+            return f'{self.inic_name}.{self.inic_father_name}.'
+
+
+
+
+        def mark_name(self):
+            if self.is_full_fio:
+                self.second_name = self.list_name[0]
+                self.name = self.list_name[1]
+                self.father_name = self.list_name[2]
+                self.method = 'is_full_fio'
+                self._fix_symbols()
+                return
+            if self.is_fio_inic:
+                self.second_name = self.list_name[0]
+                self.inic_name = self.list_name[1].split('.')[0]
+                self.inic_father_name = self.list_name[1].split('.')[1]
+                self.method = 'is_fio_inic'
+                self._fix_symbols()
+                return
+            if self.is_second_name_only:
+                self.second_name = self.list_name[0]
+                self.method = 'is_second_name_only'
+                self._fix_symbols()
+                return
+
+            if self.is_second_name_and_first_letter_name:
+                self.second_name = self.list_name[0]
+                self.inic_name = self.list_name[1].replace('.', '')
+                self.method = 'is_second_name_and_first_letter_name'
+                self._fix_symbols()
+                return
+            if self.is_second_name_and_name:
+                self.second_name = self.list_name[0]
+                self.name = self.list_name[1]
+                self.method = 'is_second_name_and_name'
+                self._fix_symbols()
+                return
+
+
+            print('Не определено')
+
+        def _fix_symbols(self):
+            self.name = self.replace_sub_symbols(self.name) if self.name is not None else self.name
+            self.second_name = self.replace_sub_symbols(self.second_name) if self.second_name is not None else self.second_name
+            self.father_name = self.replace_sub_symbols(self.father_name) if self.father_name is not None else self.father_name
+            self.inic_name = self.replace_sub_symbols(self.inic_name) if self.inic_name is not None else self.inic_name
+            self.inic_father_name = self.replace_sub_symbols(self.inic_father_name) if self.inic_father_name is not None else self.inic_father_name
+
+        def __str__(self):
+            rez =     f"method =  {self.method}, "+\
+                '' if not self.wet_row else f"wet_row =  {self.wet_row},    "+\
+                '' if not self.second_name else f"second_name =  {self.second_name}, "+\
+                '' if not self.name else f"name = {self.name}, "+\
+                '' if not self.father_name else f"father_name =  {self.father_name}, "+\
+                '' if not self.inic_name else f"inic_name =  {self.inic_name}, "+\
+                '' if not self.inic_father_name else f"inic_father_name =  {self.inic_father_name}, "
+
+            return rez
+
+    class SimpClsFiz_users_erp_data(F._SimpMeta):
+
+
+        DICT_ALIASES: dict[str, F.AttrInfo] = {
+            "ref_key": F.AttrInfo(alias="ref_key", visible=True, is_uid=True),
+            "Код": F.AttrInfo(alias="Код", visible=True, is_uid=False),
+            "Наименование": F.AttrInfo(alias="Наименование", visible=True, is_uid=False),
+            "Фамилия": F.AttrInfo(alias="Фамилия", visible=True, is_uid=False),
+            "Имя": F.AttrInfo(alias="Имя", visible=True, is_uid=False),
+            "Отчество": F.AttrInfo(alias="Отчество", visible=True, is_uid=False),
+            "Инициалы": F.AttrInfo(alias="Инициалы", visible=True, is_uid=False),
+            "ДатаРегистрации": F.AttrInfo(alias="ДатаРегистрации", visible=True, is_uid=False),
+            "ПометкаУдаления": F.AttrInfo(alias="ПометкаУдаления", visible=True, is_uid=False),
+            "MES_ДатаПодписанияКТ": F.AttrInfo(alias="MES_ДатаПодписанияКТ", visible=True, is_uid=False),
+        }
+
+        def __init__(self, ref_key: str = None, Код: str = None, Наименование: str = None, Фамилия: str = None,
+                     Имя: str = None, Отчество: str = None, Инициалы: str = None, ДатаРегистрации: str = None,
+                     ПометкаУдаления: bool = None, MES_ДатаПодписанияКТ: str = None):
+            super().__init__()
+
+            self.ref_key: str | None = ref_key
+            self.Код: str | None = Код
+            self.Наименование: str | None = self.replace_sub_symbols(Наименование.strip().lower())
+            self.Фамилия: str | None = self.replace_sub_symbols(Фамилия.strip().lower())
+            self.Имя: str | None = self.replace_sub_symbols(Имя.strip().lower())
+            self.Отчество: str | None = self.replace_sub_symbols(Отчество.strip().lower())
+            self.Инициалы: str | None = self.replace_sub_symbols(Инициалы.strip().lower()).replace(' ', '')
+            self.ДатаРегистрации: str | None = ДатаРегистрации
+            self.ПометкаУдаления: bool | None = ПометкаУдаления
+            self.MES_ДатаПодписанияКТ: str | None = MES_ДатаПодписанияКТ
+
+        def replace_sub_symbols(self,text)->str:
+            DICT_REPLACES = {'ё': 'е', 'Ё': 'Е'}
+            for k, v in DICT_REPLACES.items():
+                text = text.replace(k, v)
+            return text
+
+    class SimpClsDatesKTSpace(F.ObjectSpace[SimpClsDatesKT]):
+        def __init__(self):
+            super().__init__(SimpClsDatesKT)
+            self.data_erp:list[SimpClsFiz_users_erp_data] = None
+            self.new_dates = dict()
+            self.load_erp_data()
+        def hand_search(self):
+            return [_.Наименование for _ in self.data_erp if 'умянцева' in _.Наименование]
+            return [_.Наименование for _ in self.data_erp if _.Имя and _.Отчество and 'п' == _.Имя[0] and 'п' == _.Отчество[0]]
+
+        def send_erp(self):
+            for ref,date in self.new_dates.items():
+                text_post = f"""
+                СсылкаФизЛица = MES_РаботаСДаннымиСервер.СсылкаПоУникальномуИдентификатору("{ref}");
+                ФизЛицоОб = СсылкаФизЛица.ПолучитьОбъект();
+                Результат = Новый Структура("Имя,Код,ДатаСтарая,Дата", "", "", "", "");
+                Результат.ДатаСтарая = ФизЛицоОб.MES_ДатаПодписанияКТ;
+                
+                ФизЛицоОб.MES_ДатаПодписанияКТ = {F.datetostr(date,"'%Y%m%d%H%M%S'")};
+                ФизЛицоОб.ОбменДанными.Загрузка = Истина;
+                ФизЛицоОб.Записать();
+                
+                Результат.Имя = ФизЛицоОб.Наименование;
+                Результат.Код = ФизЛицоОб.Код;
+                Результат.Дата = ФизЛицоОб.MES_ДатаПодписанияКТ;
+                """
+
+
+                answ_o = APIERP.post_wet_code(text_post,'ERP')
+                if answ_o.error:
+                    print(f'ConnectionError({answ_o.errors_str})')
+                else:
+                    result = answ_o.data['Результат']
+                    print(result)
+                    pass
+
+
+
+        def mark_refs(self):
+
+
+            for elem in self.elems:
+                founded = []
+                if elem.method == 'is_full_fio':
+                    founded = [ _ for _ in self.data_erp if _.Наименование == elem.full_name.lower()]
+                elif elem.method == 'is_fio_inic':
+                    founded = [ _ for _ in self.data_erp if _.Фамилия == elem.second_name.lower() and _.Инициалы == elem.inicials.lower()]
+                elif elem.method == 'is_second_name_only':
+                    founded = [ _ for _ in self.data_erp if _.Фамилия == elem.second_name.lower()]
+                elif elem.method == 'is_second_name_and_first_letter_name':
+                    founded = [ _ for _ in self.data_erp if _.Фамилия == elem.second_name.lower() and _.Имя[0] == elem.inic_name.lower()]
+                elif elem.method == 'is_second_name_and_name':
+                    founded = [ _ for _ in self.data_erp if _.Фамилия == elem.second_name.lower() and _.Имя == elem.name.lower()]
+                if not founded:
+                    #raise ValueError('Не найдено')
+                    pass
+
+                for founded_elem in founded:
+                    if isinstance(elem.дата, DT):
+                        self.new_dates[founded_elem.ref_key] = elem.дата
+
+
+
+        def load_erp_data(self):
+            data = None
+            if F.existence_file_c('fiz_users_erp_data'):
+                data = F.load_file_pickle('fiz_users_erp_data')
+            if data is None:
+                wet_req_text = f"""
+                    ВЫБРАТЬ
+                        ПРЕДСТАВЛЕНИЕ(УНИКАЛЬНЫЙИДЕНТИФИКАТОР(ФизическиеЛица.Ссылка)) КАК ref_key,
+                        ФизическиеЛица.Код КАК Код,
+                        ФизическиеЛица.Наименование КАК Наименование,
+                        ФизическиеЛица.Фамилия КАК Фамилия,
+                        ФизическиеЛица.Имя КАК Имя,
+                        ФизическиеЛица.Отчество КАК Отчество,
+                        ФизическиеЛица.Инициалы КАК Инициалы,
+                        ФизическиеЛица.ДатаРегистрации КАК ДатаРегистрации,
+                        ФизическиеЛица.ПометкаУдаления КАК ПометкаУдаления,
+                        ФизическиеЛица.MES_ДатаПодписанияКТ КАК MES_ДатаПодписанияКТ
+                    ИЗ
+                        Справочник.ФизическиеЛица КАК ФизическиеЛица
+                    ГДЕ
+                        ФизическиеЛица.ЭтоГруппа = ЛОЖЬ
+
+                    УПОРЯДОЧИТЬ ПО
+                        ДатаРегистрации УБЫВ
+                    """
+                if wet_req_text:
+                    key, data_rez = APIERP.get_wet_request(wet_req_text)
+
+                    if key == 200:
+                        data = data_rez['data']
+                    else:
+                        CQT.msgbox(f'Ошибка {key}')
+                        return
+                    F.save_file_pickle('fiz_users_erp_data', data)
+            self.data_erp = [SimpClsFiz_users_erp_data._from_dict(_) for _ in data]
+
+        def mark_names(self):
+            for elem in self.elems:
+                elem.mark_name()
+
+
+    rezult = []
+    data_exel = CEX.read_file(fr'C:\Users\a.belyakov\Downloads\Пауэрз КТ (1).xlsx','Лист_1',r1=2,c1=2)
+    list_dict = F.list_of_lists_to_list_of_dicts(data_exel)
+
+    space = SimpClsDatesKTSpace()
+    space.add_elems([SimpClsDatesKT._from_dict(_) for _ in list_dict])
+    space.mark_names()
+    space.mark_refs()
+    space.send_erp()
+
+    pass
+
+
+    def fnc_oform(tbl, *args):
+        t = CQT.TableContext(tbl)
+        t.tbl.setStyleSheet(CQT.MES_EDIT_CSS)
+        t.hide_if_not_dev(CFG, True)
+        for name_field in t.nf.keys():
+            if t.width(name_field) > 500:
+                t.set_width(name_field, 500)
+        for row in t.rows():
+            pass
+
+    self.autotype_report_table = True
+    self.DICT_ALIASES_FIELDS_REPORT = (
+        SimpClsElementRegisterSecrets.DICT_ALIASES.to_ui_alias_map()
+    )
+
+    return rezult, fnc_oform
+
+
+
+
+def register_of_commercial_secrets(self, start_dt, end_dt) -> list[dict]:
+    if not CQT.msgboxgYN(f"Выгрузка в таблицу не предусмотрена - сразу в файл"):
+        return
+    rezult_tbls, dict_headers = generate_register_of_commercial_secrets(start_dt, end_dt,test_mode=True)
+
+    # PUT_KT = "O://ОБЩАЯ//Обмен//Реестр сведений КТ"
+    PUT_KT = "C://Users//a.belyakov//Work folders//Desktop//временная"
+    info_save_rows = []
+    for it in rezult_tbls:
+        result_save = save_data_to_book(it["rows"],PUT_KT,it["book"],it["sheet"],dict_headers)
+        info_save_rows.append(result_save)
+
+    info_lines = [
+        f'{CEMOJ.СтатусыПроизводства.running} Реестр документов КТ '
+        f'на {F.datetostr(end_dt, "%d.%m.%Y")} обновлен:'
+    ]
+    info_lines.extend(info_save_rows)
+    rezult = [{'Результат':_} for _ in info_lines]
+
+    def fnc_oform(tbl, *args):
+        t = CQT.TableContext(tbl)
+        t.tbl.setStyleSheet(CQT.MES_EDIT_CSS)
+        t.hide_if_not_dev(CFG, True)
+        for name_field in t.nf.keys():
+            if t.width(name_field) > 500:
+                t.set_width(name_field, 500)
+        for row in t.rows():
+            pass
+
+    self.autotype_report_table = True
+    self.DICT_ALIASES_FIELDS_REPORT = dict()
+
+    return rezult, fnc_oform
+
 
 def compare_nomen_tnved_code(self,vid_nomen_uuid:str)->list[dict]:
     class SimpClsNomenclature(F._SimpMeta):
@@ -9362,7 +9797,7 @@ def compare_nomen_tnved_code(self,vid_nomen_uuid:str)->list[dict]:
         ("welding", [
             r"\bэлектрод",                         # электроды
             r"свар\w*\s+(проволок|прут)",          # сварочная проволока/прутки
-            r"(проволок|прут\w*)\s+свар",          # проволока/прутки сварочные
+            r"(проволок\w*|прут\w*)\s+свар",           # проволока/прутки сварочные
             r"\bсв[-\s]\d",                        # Св-08Г2С, св 04Х19Н9
             r"\bautrod\b", r"\btigrod\b",          # ESAB бренды
             r"\bmig\s+ewc\b", r"\bok\s+autrod\b",
@@ -9544,7 +9979,6 @@ def compare_nomen_tnved_code(self,vid_nomen_uuid:str)->list[dict]:
         out = {"wtype": "", "wmaterial": "", "diameter": None}
 
         # ---------- 1) тип ----------
-        # порошковая — раньше остальных, т.к. бывает «порошковая проволока»
         if re.search(r"порошков|flux[\s-]?cored|\bfcw\b|e71t", s):
             out["wtype"] = "wire_flux"
         elif re.search(r"проволок|\bautrod\b", s):
@@ -9559,50 +9993,82 @@ def compare_nomen_tnved_code(self,vid_nomen_uuid:str)->list[dict]:
             out["wmaterial"] = "titanium"
         elif re.search(r"5356|4047|алюмин|\bал\b|\bамг", s):
             out["wmaterial"] = "aluminum"
-        elif re.search(r"308l|309l|316l|347l?|х19н9|х19н11|х25н13|х23н28|х16н25", s):
-            out["wmaterial"] = "stainless"
-        elif re.search(r"nicrmo|\bn1\b", s):
+        elif re.search(r"nicrmo|nife|\bni\d|\bn1\b", s):  # + N1
             out["wmaterial"] = "nickel"
-        elif re.search(r"crmo|хмф|хгсм|хн2м|08г2с|er70s|\bsg2\b|\bsg3\b|09г2с", s):
-            out["wmaterial"] = "carbon_lowalloy"
         elif re.search(r"панч|наплав", s):
             out["wmaterial"] = "hardfacing"
+        elif re.search(r"308l|309l|316l|347l?|904l|\b430\b|430\s", s):
+            out["wmaterial"] = "stainless"
+        elif re.search(r"х\d+н\d+|х\d+х\d+", s):  # БЕЗ \b — ловит «04х19н9»
+            out["wmaterial"] = "stainless"
+        elif re.search(r"crmo|хмф|хгс|хн2м|08г2с|er70s|\bsg[23]\b|09г2с", s):
+            out["wmaterial"] = "carbon_lowalloy"
+        elif re.search(r"\b1[23]\s+\d{2}\b", s):
+            out["wmaterial"] = "carbon_lowalloy"
         else:
             out["wmaterial"] = "other"
 
         # ---------- 3) диаметр ----------
-        # чистим марки Св-XX..., 08ХГ2С, чтобы их цифры не стали диаметром
-        s2 = re.sub(r"\bсв[-\s][а-яё\d]+", " ", s)
-        s2 = re.sub(r"\b\d{2}[хx][а-яё\d]*", " ", s2)  # 08Г2С, 04Х19Н9
-        s2 = re.sub(r"\b\d[хx][а-яё\d]*", " ", s2)  # 9ХС и подобное
-        s2 = re.sub(r"\b\d{3,4}l?si?\b", " ", s2)  # 308LSI, 316LSI
-        s2 = re.sub(r"\bnicrmo[-\s]?\d*\b", " ", s2)
+        s2 = s
+        s2 = re.sub(r"\bвт1[\s-]*0+", " ", s2)
+        s2 = re.sub(r"гост\s*\d+(\s*[-–]?\s*\d+)?", " ", s2)
+        s2 = re.sub(r"\bсв[\s-]*[а-яё\d]+", " ", s2)
+        # марки: 08ХГ2С, 04Х19Н9, 10Х16Н25
+        s2 = re.sub(r"\b\d{2}[хx][а-яё\d]*", " ", s2)
+        # одиночная цифра + X (9ХС, 8Х4) — но НЕ трогает 4 в «2.4х1000»
+        s2 = re.sub(r"(?<![\d.,])\d[хx][а-яё\d]*", " ", s2)
+        # 308LSI, 316LSI (но не «5356» — там нет «s»)
+        s2 = re.sub(r"\b\d{3,4}l?si?\b", " ", s2)
+        s2 = re.sub(r"\bnicrmo[\s-]?\d*\b", " ", s2)
         s2 = re.sub(r"\bcrmo\s*\d*\b", " ", s2)
         s2 = re.sub(r"\bn\d\b", " ", s2)
         s2 = re.sub(r"\bsg\d\b", " ", s2)
-        s2 = re.sub(r"\ber70s[-\s]?\d\b", " ", s2)
+        s2 = re.sub(r"\ber70s[\s-]?\d\b", " ", s2)
 
-        # 3.1 D×L: 3,2х345, 2.0×1000, 3*350
+        def _valid(v):
+            return v is not None and 0.1 <= v <= 20
+
+        # 3.1 Ø / ф / д / d
+        for pat in (r"[øØ]\s*(\d+(?:[.,]\d+)?)",
+                    r"\bф\.?\s*(\d+(?:[.,]\d+)?)",
+                    r"\b[дd]\s*[=\.]?\s*(\d+(?:[.,]\d+)?)"):
+            m = re.search(pat, s2)
+            if m:
+                v = _num(m.group(1))
+                if _valid(v):
+                    out["diameter"] = v
+                    return out
+
+        # 3.2 D×L
         m = re.search(r"(\d+(?:[.,]\d+)?)\s*[xх*]\s*\d+", s2)
         if m:
-            out["diameter"] = _num(m.group(1))
-        else:
-            # 3.2 Ø1,2 / ф.3,2 / d=3 / D=3,0
-            m = re.search(r"[øØ]\s*(\d+(?:[.,]\d+)?)", s2)
-            if not m:
-                m = re.search(r"\bф\.?\s*(\d+(?:[.,]\d+)?)", s2)
-            if not m:
-                m = re.search(r"\b[дd]\s*[=\.]?\s*(\d+(?:[.,]\d+)?)", s2)
-            # 3.3 «1,2 мм» / «1.2mm»
-            if not m:
-                m = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:мм|mm)\b", s2)
-            # 3.4 fallback — первое 1–2-значное, не из марки
-            if not m:
-                m = re.search(r"(?<!\d)(\d{1,2}(?:[.,]\d+)?)(?!\d)", s2)
-            if m:
-                out["diameter"] = _num(m.group(1))
+            v = _num(m.group(1))
+            if _valid(v):
+                out["diameter"] = v
+                return out
+
+        # 3.3 «N мм» — N ≤ 20; для «350 мм» ищем мелкое число перед «мм»
+        for m_mm in re.finditer(r"(\d+(?:[.,]\d+)?)\s*(?:мм|mm)\b", s2):
+            v = _num(m_mm.group(1))
+            if _valid(v):
+                out["diameter"] = v
+                return out
+            prefix = s2[:m_mm.start()]
+            for m_pre in re.finditer(r"(?<![а-яёa-z\d])(\d{1,2}(?:[.,]\d+)?)(?!\d)", prefix):
+                pv = _num(m_pre.group(1))
+                if pv is not None and 0.1 <= pv <= 10:
+                    out["diameter"] = pv
+                    return out
+
+        # 3.4 fallback
+        m = re.search(r"(?<![а-яёa-z\d])(\d{1,2}(?:[.,]\d+)?)(?!\d)", s2)
+        if m:
+            v = _num(m.group(1))
+            if _valid(v):
+                out["diameter"] = v
 
         return out
+
 
     def parse_bearing(name: str, block: str):
         s = normalize(name or "")
@@ -9827,6 +10293,27 @@ def compare_nomen_tnved_code(self,vid_nomen_uuid:str)->list[dict]:
             out["polymer"] = "other"
 
         return out
+
+    def parse_material(name: str, block: str) -> str:
+        s = normalize(name or "")
+        if block == "sealing_packing":
+            # ФУМ/ПТФЭ — раньше остальных, т.к. «ФУМ» может соседствовать с «асбест»
+            if re.search(r"\bфум\b|птфэ|тефлон|фторопласт", s):
+                return "ptfe"
+            # графит: ТРГ, Графлекс, терморасширен, ЛПМ
+            if re.search(r"\bтрг\b|графлекс|\bлпм\b|терморасширен|графит", s):
+                return "graphite"
+            # безасбестовые — ДО проверки на асбест
+            if re.search(r"асбест", s) and not re.search(r"безасбест|\bбез\s+асбест", s):
+                return "asbestos"
+            if re.search(r"(?<![а-яё])(ап|ас|апк|аги|асс)(?![а-яё])", s):
+                return "asbestos"
+
+            # всё остальное — безасбестовые (UrTex, RK-240, МС500)
+            return "other"
+
+        # заглушки для других блоков — на будущее
+        return "other"
     def parse_size(name: str, block: str, art: str = ""):
         s = normalize(name or "")
         if not s:
@@ -10016,17 +10503,32 @@ def compare_nomen_tnved_code(self,vid_nomen_uuid:str)->list[dict]:
             return None
 
         return None
+
     def parse_material(name: str, block: str) -> str:
         s = normalize(name or "")
         if block == "sealing_packing":
-            if re.search(r"асбест|(^|\s)ап|(^|\s)ас|(^|\s)апк|аги", s):
-                return "asbestos"  # 6812
-            if re.search(r"графлекс|терморасширен|(^|\s)трг|графит", s):
-                return "graphite"  # 6815
+            # 1) ФУМ/ПТФЭ — первым, т.к. «ФУМ» может соседствовать с «асбест»
             if re.search(r"\bфум\b|птфэ|тефлон|фторопласт", s):
-                return "ptfe"  # 3926/8484
-            return "other"  # 8484
-        return ""
+                return "ptfe"
+
+            # 2) ГРАФИТ — ДО асбеста: «безасбестовая Графлекс» должна стать graphite
+            if re.search(r"\bтрг\b|графлекс|\bлпм\b|терморасширен|графит", s):
+                return "graphite"
+
+            # 3) АСБЕСТ — только если это НЕ «безасбест»
+            is_asbestos_word = re.search(r"асбест", s) is not None
+            is_asbestos_free = re.search(r"безасбест|\bбез\s+асбест", s) is not None
+            if is_asbestos_word and not is_asbestos_free:
+                return "asbestos"
+
+            # 4) короткие ГОСТ-коды асбестовых набивок: АП, АС, АПК, АГИ, АСС
+            if re.search(r"(?<![а-яё])(ап|ас|апк|аги|асс)(?![а-яё])", s):
+                return "asbestos"
+
+            # 5) всё остальное — безасбестовые (UrTex, RK-240, МС500)
+            return "other"
+
+        return "other"
 
     def normalize(name: str) -> str:
         if not isinstance(name, str):
@@ -10037,6 +10539,187 @@ def compare_nomen_tnved_code(self,vid_nomen_uuid:str)->list[dict]:
         s = re.sub(r"[^\wа-я.]+", " ", s)
         s = re.sub(r"\s+", " ", s).strip()
         return s
+
+    def tnved_bearing_unit(row: dict) -> tuple[str, bool]:
+        """Подшипниковые узлы: 8483 20 (со встроенным подшипником) / 8483 30 (корпус без)."""
+        ht = row.get("housing_type", "")
+        # UCP/UCF/UCFL/UCT — со встроенным подшипником → 8483 20
+        if ht in ("UCP", "UCF", "UCFL", "UCT"):
+            return ("848320", True)
+        # SNH/SNG — разъёмный корпус, БЕЗ подшипника → 8483 30
+        if ht in ("SNH", "SNG"):
+            return ("848330", True)
+        # неизвестно — 8483 20 как более вероятный (узлы обычно с подшипником)
+        return ("848320", True)
+    def tnved_bearing(row: dict) -> tuple[str, bool]:
+        """(6-значный код, нужен_ли_ручной_10-й_знак)."""
+        bt = row.get("btype", "")
+        if bt in ("ball", "ball_angular"):
+            return ("848210", True)  # 8482 10 — шариковые
+        if bt == "tapered":
+            return ("848220", True)  # 8482 20 — конические роликовые
+        if bt == "roller_spherical":
+            return ("848230", True)  # 8482 30 — сферические роликовые
+        if bt == "needle":
+            return ("848240", True)  # 8482 40 — игольчатые
+        if bt == "roller_cyl":
+            return ("848250", True)  # 8482 50 — прочие цилиндрические роликовые
+        if bt in ("ball_thrust", "roller_thrust"):
+            return ("848280", True)  # 8482 80 — прочие, включая упорные
+        if bt == "combined":
+            return ("848280", True)  # комбинированные — тоже 8482 80
+        # btype пусто — оставляем для ручной проверки
+        return ("", True)
+    def tnved_welding(row: dict) -> tuple[str, bool]:
+        wtype = row.get("wtype", "")
+        if wtype == "electrode":
+            return ("831110", True)
+        if wtype == "wire_flux":
+            return ("831120", True)
+        if wtype in ("rod", "wire"):
+            return ("831190", True)
+        return ("", True)
+
+    def tnved_pipe(row: dict) -> tuple[str, bool]:
+        s = (
+                (row.get("НаименованиеПолное") or "") + " " + (row.get("Артикул") or "")
+        ).lower().replace("ё", "е")
+        # наименование отдельно — приоритет у того, что в нём
+        s_name = (row.get("НаименованиеПолное") or "").lower().replace("ё", "е")
+
+        welded_profile = re.search(r"(?<!\d)8639(?!\d)|(?<!\d)8645(?!\d)", s)
+        welded_round = re.search(
+            r"(?<!\d)10704(?!\d)|(?<!\d)10705(?!\d)|(?<!\d)10706(?!\d)"
+            r"|(?<!\d)10707(?!\d)|(?<!\d)3262(?!\d)|(?<!\d)20295(?!\d)", s
+        )
+        # сварная, если 10704/3262 явно в НАИМЕНОВАНИИ (а не только в артикуле)
+        welded_in_name = re.search(
+            r"(?<!\d)10704(?!\d)|(?<!\d)10705(?!\d)|(?<!\d)3262(?!\d)", s_name
+        )
+        seamless_hot = re.search(
+            r"(?<!\d)8732(?!\d)|(?<!\d)9940(?!\d)|(?<!\d)32528(?!\d)", s
+        )
+        seamless_cold = re.search(
+            r"(?<!\d)8734(?!\d)|(?<!\d)9941(?!\d)|(?<!\d)14162(?!\d)", s
+        )
+        tu_casing = re.search(r"ту\s*14[- ]?3[- ]?р?[- ]?\d", s)
+
+        is_stainless = bool(re.search(
+            r"(?<!\d)(?:\d{2})?х\d+н\d+"
+            r"|(?<!\d)(?:\d{2})?х\d+[юх]"
+            r"|(?<!\d)08х13|(?<!\d)12х13|(?<!\d)20х13"
+            r"|(?<!\d)30х13|(?<!\d)40х13"
+            r"|aisi\s*[34]\d{2}"
+            r"|(?<!\d)12х18н|(?<!\d)08х18н|(?<!\d)10х17н"
+            r"|(?<!\d)03х17н|(?<!\d)06хн28|(?<!\d)20х23н"
+            r"|(?<!\d)10х23н|(?<!\d)02х18н",
+            s
+        ))
+
+        # эвристика по стенке, если оба 9941 И 9940
+        if seamless_hot and seamless_cold:
+            m = re.search(r"\d+[.,]?\d*\s*[xх]\s*(\d+[.,]?\d*)", s)
+            wall = None
+            if m:
+                try:
+                    wall = float(m.group(1).replace(",", "."))
+                except ValueError:
+                    pass
+            if wall is not None and wall > 6:
+                seamless_cold = None
+            else:
+                seamless_hot = None
+
+        # --- приоритеты ---
+        # 1) профильная (8639) — всегда сварная
+        if welded_profile:
+            return ("730640", True)
+        # 2) 10704/3262 явно в наименовании — это сварная, даже если в артикуле 9941/9940
+        if welded_in_name:
+            return _tnved_welded_round(s, is_stainless)
+        # 3) бесшовная
+        if seamless_hot:
+            return ("730451" if is_stainless else "730459", True)
+        if seamless_cold:
+            return ("730441" if is_stainless else "730449", True)
+        # 4) сварная только по артикулу
+        if welded_round:
+            return _tnved_welded_round(s, is_stainless)
+        # 5) ТУ 14-3Р (обсадные)
+        if tu_casing:
+            return ("730424" if is_stainless else "730429", True)
+        return ("", True)
+
+    def _tnved_welded_round(s: str, is_stainless: bool) -> tuple[str, bool]:
+        """Сварные круглые: 7306 21 (нерж), 7306 29 (D ≤ 406.4), 7306 30 (D > 406.4)."""
+        m = re.search(r"(\d+[.,]?\d*)\s*[xх]", s)
+        d_out = None
+        if m:
+            try:
+                d_out = float(m.group(1).replace(",", "."))
+            except ValueError:
+                pass
+        if is_stainless:
+            return ("730621", True)
+        if d_out and d_out > 406.4:
+            return ("730630", True)
+        return ("730629", True)
+    def tnved_aluminum(row: dict) -> tuple[str, bool]:
+        """Алюминиевый прокат: трубы (7608) / прутки (7604) / прочее."""
+        s = normalize(row.get("НаименованиеПолное", ""))
+
+        # сплав (АМг, АМц, АД, Д16, В95, 1915, 1561) — не чистый алюминий
+        is_alloy = bool(re.search(r"\bамг|\bамц|\bад\b|\bд16|\bв95|\b1915|\b1561", s))
+
+        if re.search(r"\bтруб", s):
+            return ("760820" if is_alloy else "760810", True)  # 7608 20 / 7608 10
+        if re.search(r"\bпрут|\bкруг\b|\bстержень", s):
+            return ("760429" if is_alloy else "760410", True)  # 7604 29 / 7604 10
+        return ("", True)
+    def tnved_welding(row: dict) -> tuple[str, bool]:
+        """(6-значный код, нужен_ли_ручной_10-й_знак)."""
+        wtype = row.get("wtype", "")
+        if wtype == "electrode":
+            return ("831110", True)  # 8311 10 — по покрытию
+        if wtype == "wire_flux":
+            return ("831120", True)  # 8311 20
+        if wtype in ("rod", "wire"):
+            return ("831190", True)  # 8311 90 — без покрытия
+        return ("", True)  # unknown
+    def tnved_sealing_packing(row: dict) -> tuple[str, bool]:
+        """(6-значный код, нужен_ли_ручной_10-й_знак)."""
+        m = row.get("smaterial", "")
+        if m == "asbestos":
+            return ("681299", True)
+        if m == "graphite":
+            return ("681510", True)
+        if m == "ptfe":
+            return ("392690", True)
+        if m == "other":
+            return ("848420", True)
+        return ("", True)  # unknown — не присваивать
+
+    def tnved_code(row: dict) -> tuple[str, bool]:
+        block = row.get("block", "")
+        if block == "sealing_packing":
+            return tnved_sealing_packing(row)
+        if block == "welding":
+            return tnved_welding(row)
+        if block == "bearing":
+            return tnved_bearing(row)
+        if block == "bearing_unit":
+            return tnved_bearing_unit(row)
+        if block == "steel_ball":
+            s = normalize(row.get("НаименованиеПолное", ""))
+            if "3722" in s or re.search(r"подшипник", s):
+                return ("848291", True)  # шары для подшипников
+            return ("732611", True)  # прочие стальные шары
+        if block == "rolled_steel_pipe":
+            return tnved_pipe(row)
+        if block == "rolled_aluminum":
+            return tnved_aluminum(row)
+        return ("", True)
+
 
     def classify_ex(name: str, art: str = "") -> Result:
         s = normalize(name or "")
@@ -10109,6 +10792,10 @@ def compare_nomen_tnved_code(self,vid_nomen_uuid:str)->list[dict]:
                 "btype": "",
                 "bore": "",
                 "housing_type": "",
+                "smaterial": "",
+                "tnved6": "",
+                "tnved_manual": "",
+
             }
 
             # --- подшипники и узлы ---
@@ -10143,12 +10830,19 @@ def compare_nomen_tnved_code(self,vid_nomen_uuid:str)->list[dict]:
                 row["kind"] = p.get("kind", "") or ""
                 row["medium"] = p.get("medium", "") or ""
                 row["polymer"] = p.get("polymer", "") or ""
-
+            # --- набивки / уплотнения ---
+            elif res.block == "sealing_packing":
+                row["smaterial"] = parse_material(r.НаименованиеПолное, res.block) or ""
+                sz = parse_size(r.НаименованиеПолное, res.block, r.Артикул or "")
+                row["size"] = sz if sz is not None else ""
             # --- числовой размер ---
             elif res.block in SIZE_BLOCKS:
                 sz = parse_size(r.НаименованиеПолное, res.block, r.Артикул or "")
                 row["size"] = sz if sz is not None else ""
-
+            # --- ТН ВЭД ---
+            code6, manual = tnved_code(row)
+            row["tnved6"] = code6
+            row["tnved_manual"] = "да" if manual else ""
             # else: unknown / cable_gland / служебные — всё пусто
 
             out.append(row)
@@ -11609,3 +12303,496 @@ def ves_tehnolohicheskiy(self, nom_mk: int, kolvo_izd, ves, conn, conn_mat, *arg
     self.debug.append('')
     self.debug.append('')
     return summ_ves
+
+
+def ______________common_functions______________():pass
+
+@F.time_of_exec_func_c
+def save_data_to_book( rows: list[dict],
+                             path:str,
+                             book_file_name:str,
+                             sheet_name:str,
+                            aliases:dict[str,str])->str:
+    path_o = F.Cust_path(path)
+    path_o.create()
+    if not book_file_name.endswith(".xlsx"):
+        book_file_name += ".xlsx"
+    path_o = path_o / book_file_name
+    CEX.write_sheet_to_book(rows, path_o.path_str, sheet_name, aliases)
+    msg = f'{F.now("%d.%m.%Y %H:%M:%S")}:  → {book_file_name} / Лист "{sheet_name}": {len(rows)} строк'
+    print(msg)
+    return msg
+
+
+def generate_access_log_secrets(date_from_dt:DT=None,date_to_dt:DT=None)->tuple[list,dict]:
+    if date_from_dt is None:
+        date_from_dt = F.strtodate("2021-05-01 00:00:01")
+    if date_to_dt is None:
+        date_to_dt = F.now('')
+
+    class SimpClsErpAccessLog(F._SimpMeta):
+
+        DICT_ALIASES: dict[str, F.AttrInfo] = {
+            "number": F.AttrInfo(alias="Рег. номер", visible=True, is_uid=True),
+            "fio": F.AttrInfo(alias="ФИО работника", visible=True, is_uid=False),
+            "account": F.AttrInfo(alias="Учётная запись", visible=True, is_uid=False),
+            "event": F.AttrInfo(alias="Событие", visible=True, is_uid=False),
+            "dateFrom": F.AttrInfo(alias="Дата начала", visible=True, is_uid=False),
+            "dateTo": F.AttrInfo(alias="Дата окончания", visible=True, is_uid=False),
+            "position": F.AttrInfo(alias="Должность", visible=True, is_uid=False),
+            "department": F.AttrInfo(alias="Подразделение", visible=True, is_uid=False),
+            "order": F.AttrInfo(alias="Приказ № и дата", visible=True, is_uid=False),
+            "basis": F.AttrInfo(alias="Основание допуска", visible=True, is_uid=False),
+            "clauses": F.AttrInfo(alias="Пункты перечня", visible=True, is_uid=False),
+            "clauseUuids": F.AttrInfo(alias="UUID пункта", visible=True, is_uid=False),
+            "clauseNames": F.AttrInfo(alias="Наименование пункта", visible=True, is_uid=False),
+            "signDate": F.AttrInfo(alias="Дата подписания Положения", visible=True, is_uid=False),
+            "status": F.AttrInfo(alias="Статус", visible=True, is_uid=False),
+            "comment": F.AttrInfo(alias="Комментарий", visible=True, is_uid=False),
+        }
+
+        def __init__(self, number: int = None, fio: str = None, account: str = None, event: str = None,
+                     dateFrom: str = None, dateTo: str = None, position: str = None, department: str = None,
+                     order: str = None, basis: str = None, clauses: str = None, clauseUuids: str = None,
+                     clauseNames: str = None, signDate: str = None, status: str = None, comment: str = None):
+            super().__init__()
+
+            self.number: int | None = number
+            self.fio: str | None = fio
+            self.account: str | None = account
+            self.event: str | None = event
+            self.dateFrom: str | None = dateFrom
+            self.dateTo: str | None = dateTo
+            self.position: str | None = position
+            self.department: str | None = department
+            self.order: str | None = order
+            self.basis: str | None = basis
+            self.clauses: str | None = clauses
+            self.clauseUuids: str | None = clauseUuids
+            self.clauseNames: str | None = clauseNames
+            self.signDate: str | None = signDate
+            self.status: str | None = status
+            self.comment: str | None = comment
+
+    class SimpClsErpAccessLogSpace(F.ObjectSpace[SimpClsErpAccessLog]):
+
+        def __init__(self):
+            super().__init__(SimpClsErpAccessLog)
+
+    @F.time_of_exec_func_c
+    def get_data() -> list[dict]:
+        code, data = APIERP.get_access_log_of_commercial_secrets(
+            date_from=F.datetostr(date_from_dt),
+            date_to=F.datetostr(date_to_dt),
+
+        )
+        if code != 200:
+            CQT.msgbox(f"error {code} за справочники {data}")
+            return []
+        return data["data"]["РезультатЗапроса"] or []
+
+
+
+    data = get_data()
+
+    space = SimpClsErpAccessLogSpace()
+    space.add_elems_listdict(data)
+
+    dict_headers = space.DICT_ALIASES.to_ui_alias_map()
+
+    rezult = space.to_list_dict()
+    return rezult,dict_headers
+
+
+def generate_register_of_commercial_secrets(start_dt: DT = None, end_dt: DT = None,test_mode:bool=False) -> tuple[list[dict], dict]:
+    if start_dt is None:
+        start_dt = F.start_end_dates_c(vid='m', format_out=None)[0]
+    if end_dt is None:
+        end_dt = F.now('')
+
+    class SimpClsElementRegisterSecrets(F._SimpMeta):
+        book: str
+        regNumber: str
+        regDateTime: str
+        source: str
+        identifier: str
+        numberAndDate: str
+        nameAndType: str
+        owner: str
+        accessSubjects: str
+        basis: str
+        actionType: str
+        mediaType: str
+        ktMark: str
+        clauseNumber: str
+        confidentialityPeriod: str
+        fileHash: str
+        status: str
+        enteredBy: str
+        verificationMark: str
+        comment: str
+
+        DICT_ALIASES: F._SimpTemplateAliases = {
+            "book": F.AttrInfo(alias="_Книга/Лист", visible=False, is_uid=False),
+            "book_name": F.AttrInfo(alias="_Книга", visible=False, is_uid=False),
+            "sheet_name": F.AttrInfo(alias="_Лист", visible=False, is_uid=False),
+            "regNumber": F.AttrInfo(alias="Сквозной регномер", visible=True, is_uid=True),
+            "regDateTime": F.AttrInfo(alias="Дата и время регистрации", visible=True, is_uid=False),
+            "source": F.AttrInfo(alias="Источник", visible=True, is_uid=False),
+            "identifier": F.AttrInfo(alias="Идентификатор в источнике", visible=True, is_uid=False),
+            "numberAndDate": F.AttrInfo(alias="Номер и дата документа", visible=True, is_uid=False),
+            "nameAndType": F.AttrInfo(alias="Наименование и тип документа", visible=True, is_uid=False),
+            "owner": F.AttrInfo(alias="Владелец (ответственное лицо)", visible=True, is_uid=False),
+            "accessSubjects": F.AttrInfo(alias="Субъекты доступа", visible=True, is_uid=False),
+            "basis": F.AttrInfo(alias="Основание доступа", visible=True, is_uid=False),
+            "actionType": F.AttrInfo(alias="Вид действия", visible=True, is_uid=False),
+            "mediaType": F.AttrInfo(alias="Тип носителя", visible=True, is_uid=False),
+            "ktMark": F.AttrInfo(alias="Гриф КТ", visible=True, is_uid=False),
+            "clauseNumber": F.AttrInfo(alias="Пункт перечня сведений КТ", visible=True, is_uid=False),
+            "confidentialityPeriod": F.AttrInfo(alias="Срок конфиденциальности", visible=True, is_uid=False),
+            "fileHash": F.AttrInfo(alias="Хеш файла SHA-256", visible=True, is_uid=False),
+            "status": F.AttrInfo(alias="Статус доступа", visible=True, is_uid=False),
+            "enteredBy": F.AttrInfo(alias="Кто внёс", visible=True, is_uid=False),
+            "verificationMark": F.AttrInfo(alias="Отметка сверки", visible=True, is_uid=False),
+            "comment": F.AttrInfo(alias="Комментарий", visible=True, is_uid=False),
+        }
+
+        MONTHS_RU: ClassVar[List[str]] = [
+            "", "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+            "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь",
+        ]
+
+        @property
+        def book_name(self) -> str:
+            s = (self.book or "").strip()
+            if len(s) >= 4 and s[:4].isdigit():
+                return s[:4]
+            r = (self.regDateTime or "").strip()
+            head = r.split(" ")[0] if r else ""
+            if "." in head:
+                parts = head.split(".")
+                if len(parts) >= 3 and parts[2][:4].isdigit():
+                    return parts[2][:4]
+            if len(head) >= 10 and head[:4].isdigit():
+                return head[:4]
+            return ""
+
+        def _raw_month(self) -> str:
+            s = (self.book or "").strip()
+            if len(s) >= 7 and s[:4].isdigit() and s[4] == "-":
+                m = s[5:7]
+                if m.isdigit():
+                    return m
+            r = (self.regDateTime or "").strip()
+            head = r.split(" ")[0] if r else ""
+            if "." in head:
+                parts = head.split(".")
+                if len(parts) >= 2 and parts[1].isdigit():
+                    return parts[1].zfill(2)
+            if len(head) >= 10 and head[:4].isdigit():
+                m = head[5:7]
+                if m.isdigit():
+                    return m
+            return ""
+
+        @property
+        def sheet_name(self) -> str:
+            m = self._raw_month()
+            try:
+                mi = int(m)
+            except (TypeError, ValueError):
+                return m or "(без месяца)"
+            if 1 <= mi <= 12:
+                return f"{mi:02d}. {self.MONTHS_RU[mi]}"
+            if mi == 0:
+                return "00. Не определено"
+            return m or "(без месяца)"
+
+
+        @property
+        def book_year(self) -> str:
+            parts = (self.book or "").split("-")
+            return parts[0] if parts and parts[0] else ""
+
+        @property
+        def sheet_month(self) -> str:
+            parts = (self.book or "").split("-")
+            return parts[1] if len(parts) >= 2 and parts[1] else ""
+
+        @property
+        def sheet_month_ru(self) -> str:
+            try:
+                m = int(self.sheet_month)
+                if 1 <= m <= 12:
+                    return self.MONTHS_RU[m]
+            except (ValueError, TypeError):
+                pass
+            return self.sheet_month
+
+        def normalize(self, max_len: int = 32000) -> "SimpClsElementRegisterSecrets":
+            for attr, info in self.DICT_ALIASES.items():
+                if not info.visible:
+                    continue
+                if isinstance(getattr(type(self), attr, None), property):
+                    continue
+                val = getattr(self, attr, None)
+                if val is None:
+                    setattr(self, attr, "")
+                    continue
+                s = str(val)
+                s = s.replace("\r", " ").replace("\n", " ").replace("\t", " ")
+                s = "".join(ch for ch in s if ch >= " " or ch == " ")
+                while "  " in s:
+                    s = s.replace("  ", " ")
+                s = s.strip()
+                if len(s) > max_len:
+                    s = s[: max_len - 3] + "..."
+                setattr(self, attr, s)
+            return self
+
+        def validate(self) -> list:
+            warnings = []
+            if not self.regNumber:
+                warnings.append("Пустой regNumber")
+            if not self.regDateTime:
+                warnings.append("Пустой regDateTime")
+            if not self.book:
+                warnings.append("Пустой book (не попадёт в разбиение)")
+            return warnings
+
+    class SimpClsElementRegisterSecretsSpace(F.ObjectSpace[SimpClsElementRegisterSecrets]):
+        def __init__(self):
+            super().__init__(SimpClsElementRegisterSecrets)
+
+        def group_by_book(self) -> dict[str, list]:
+            res: dict[str, list] = {}
+            for el in self.elems:
+                res.setdefault(el.book_name or "(без года)", []).append(el)
+            return dict(sorted(res.items()))
+
+        def group_by_sheet(self, book_name: str) -> dict[str, list]:
+            res: dict[str, list] = {}
+            for el in self.elems:
+                if (el.book_name or "(без года)") != book_name:
+                    continue
+                res.setdefault(el.sheet_name, []).append(el)
+            return dict(sorted(res.items()))
+
+        def group_by_book_sheet(self) -> dict[str, dict[str, list]]:
+            res: dict[str, dict[str, list]] = {}
+            for el in self.elems:
+                bn = el.book_name or "(без года)"
+                sn = el.sheet_name
+                res.setdefault(bn, {}).setdefault(sn, []).append(el)
+            return {bn: dict(sorted(s.items())) for bn, s in sorted(res.items())}
+
+        def stats(self) -> dict[str, dict[str, int]]:
+            return {
+                bn: {sn: len(items) for sn, items in s.items()}
+                for bn, s in self.group_by_book_sheet().items()
+            }
+
+        def get_books(self) -> list[str]:
+            return list(self.group_by_book_sheet().keys())
+
+        def get_sheets(self, book_name: str) -> list[str]:
+            return list(self.group_by_book_sheet().get(book_name, {}).keys())
+
+        def get_rows_for_sheet(self, book_name: str, sheet_name: str) -> list[dict]:
+            items:list[TS] = self.group_by_book_sheet().get(book_name, {}).get(sheet_name, [])
+            return [el.to_dict(show_invisible=False) for el in items]
+
+
+        def normalize_all(self) -> "SimpClsElementRegisterSecretsSpace":
+            for el in self.elems:
+                el.normalize()
+            return self
+
+    import calendar
+    import gc
+
+    result_tbl = []
+
+    headers = SimpClsElementRegisterSecrets.DICT_ALIASES.to_ui_alias_map()
+
+    def get_reference_rows(date_from: str, date_to: str) -> list[dict]:
+        code, data = APIERP.get_register_of_commercial_secrets(
+            date_from=date_from,
+            date_to=date_to,
+            types="Справочник,Отчет,РегистрСведений,РегистрНакопления",
+            limit = 5 if test_mode else -1
+        )
+        if code != 200:
+            CQT.msgbox(f"error {code} за справочники {data}")
+            return []
+        return data["data"]["РезультатЗапроса"] or []
+
+    def _group_reference_by_month(ref_rows: list[dict], first_month: tuple, last_month: tuple) -> dict:
+        """
+        Раскладывает справочники/агрегаты по (year, month) из их book/UUID.
+        - key == (0, 0): неопределённая дата → остаётся (0, 0),
+          попадает в файл 1С_0000.xlsx / лист "00. Не определено".
+        - key вне диапазона: пропускается.
+        - без даты: пропускается.
+        """
+        grouped: dict[tuple[int, int], list[dict]] = {}
+        skipped_no_date = 0
+        skipped_bad = 0
+        skipped_out_of_range = 0
+        undef_count = 0
+
+        for r in ref_rows:
+            try:
+                el = SimpClsElementRegisterSecrets._from_dict(r)
+            except Exception:
+                skipped_bad += 1
+                continue
+
+            y_str = el.book_name
+            m_str = el._raw_month()
+            if not y_str or not m_str:
+                skipped_no_date += 1
+                continue
+
+            try:
+                key = (int(y_str), int(m_str))
+            except (TypeError, ValueError):
+                skipped_no_date += 1
+                continue
+
+            # Неопределённая дата → в лист 00, всегда
+            if key == (0, 0):
+                grouped.setdefault((0, 0), []).append(r)
+                undef_count += 1
+                continue
+
+            # Вне диапазона → пропускаем
+            if key < first_month or key > last_month:
+                skipped_out_of_range += 1
+                continue
+
+            grouped.setdefault(key, []).append(r)
+
+        if skipped_no_date or skipped_bad or skipped_out_of_range or undef_count:
+            print(f"      справочники: пропущено без даты {skipped_no_date}, "
+                  f"битых {skipped_bad}, вне диапазона {skipped_out_of_range}, "
+                  f"в лист 00 {undef_count}")
+        return grouped
+
+    def _save_register_to_books(space) -> list[str]:
+
+        dict_to_result = {"book":None,
+                          "sheet":None,
+                          "rows":None,
+                          'info': None}
+
+        for book in space.get_books():
+            book_name = f"1С_{book}"
+
+
+            for sheet in space.get_sheets(book):
+
+                rows = space.get_rows_for_sheet(book, sheet)
+
+                line = f'   → {book_name} / Лист "{sheet}": {len(rows)} строк'
+
+                dict_to_result["book"] = book_name
+                dict_to_result["sheet"] = sheet
+                dict_to_result["rows"] = rows
+                dict_to_result['info'] = line
+                print(line)
+                result_tbl.append(dict_to_result)
+        return
+
+    s_y, s_m, s_d = start_dt.year, start_dt.month, start_dt.day
+    e_y, e_m, e_d = end_dt.year, end_dt.month, end_dt.day
+    first_month = (s_y, s_m)
+    last_month = (e_y, e_m)
+    # --- [1/2] справочники и агрегаты за весь период (один запрос) ---
+    print(f"[1/2] Запрос справочников и агрегатов с {s_y}-{s_m:02d} по {e_y}-{e_m:02d}...")
+    ref_rows = get_reference_rows(
+        date_from=f"{s_y}-{s_m:02d}-{s_d:02d}",
+        date_to=f"{e_y}-{e_m:02d}-{e_d:02d}",
+    )
+    print(f"      получено строк: {len(ref_rows)}")
+
+    ref_by_month = _group_reference_by_month(ref_rows, first_month, last_month)
+    print(f"      разложено по месяцам: {sorted(ref_by_month.keys())}")
+
+    # --- Месяцы к обработке = диапазон документов + все UUID-месяцы справочников ---
+    all_months: set[tuple[int, int]] = set()
+    cur_y, cur_m = s_y, s_m
+    while (cur_y, cur_m) <= (e_y, e_m):
+        all_months.add((cur_y, cur_m))
+        if cur_m == 12:
+            cur_y += 1
+            cur_m = 1
+        else:
+            cur_m += 1
+
+    for key in ref_by_month.keys():
+        all_months.add(key)
+
+    # --- [2/2] цикл по всем месяцам ---
+    print(f"[2/2] Запрос документов и сборка файлов...")
+    saved_lines: list[str] = []
+    total_docs = 0
+    total_refs = 0
+
+    for (cur_y, cur_m) in sorted(all_months):
+
+        in_range = (s_y, s_m) <= (cur_y, cur_m) <= (e_y, e_m)
+
+        # Документы: только если месяц в запрошенном диапазоне
+        doc_rows: list[dict] = []
+        if in_range:
+            last_day_num = calendar.monthrange(cur_y, cur_m)[1]
+            day_from = s_d if (cur_y == s_y and cur_m == s_m) else 1
+            day_to = e_d if (cur_y == e_y and cur_m == e_m) else last_day_num
+            str_from = f"{cur_y}-{cur_m:02d}-{day_from:02d}"
+            str_to = f"{cur_y}-{cur_m:02d}-{day_to:02d}"
+
+            code, data = APIERP.get_register_of_commercial_secrets(
+                date_from=str_from,
+                date_to=str_to,
+                types="Документ",
+                limit = 5 if test_mode else -1
+            )
+            if code != 200:
+                CQT.msgbox(f"error {code} за {str_from}—{str_to}")
+            else:
+                doc_rows = data["data"]["РезультатЗапроса"] or []
+
+        # Справочники/агрегаты этого месяца (по UUID)
+        mref_rows = ref_by_month.get((cur_y, cur_m), [])
+
+        all_raw = doc_rows + mref_rows
+        if not all_raw:
+            continue
+
+        space = SimpClsElementRegisterSecretsSpace()
+        try:
+            space.add_elems([SimpClsElementRegisterSecrets._from_dict(_) for _ in all_raw])
+            space.normalize_all()
+            _save_register_to_books(space)
+            total_docs += len(doc_rows)
+            total_refs += len(mref_rows)
+            print(f"{cur_y}-{cur_m:02d}: +{len(doc_rows)} док., +{len(mref_rows)} спр.")
+            if (cur_y, cur_m) == (0, 0):
+                print(f"   → в space: {len(space.elems)} (ожидали {len(doc_rows) + len(mref_rows)})")
+        except Exception as e:
+            CQT.msgbox(f"Ошибка {cur_y}-{cur_m:02d}: {e}")
+        finally:
+            try:
+                space.clear_data()
+            except Exception:
+                pass
+            try:
+                del space
+            except Exception:
+                pass
+            gc.collect()
+
+    print(f"ИТОГО: {total_docs} док., {total_refs} спр.")
+
+    return result_tbl, headers

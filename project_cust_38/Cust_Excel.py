@@ -1,12 +1,15 @@
 import copy
 import re
+import os
 from builtins import range
 from typing import Generator, Iterable, Any
 from datetime import datetime
 import xlwings as XL
 import project_cust_38.Cust_Functions as F
 import openpyxl as xlo
+from openpyxl import Workbook, load_workbook
 from openpyxl.utils import get_column_letter
+from openpyxl.styles import Alignment, Font, Border, Side
 from project_cust_38.Cust_progressBar import progress_decorator as CQTPD
 try:
     from docxtpl import DocxTemplate, RichText
@@ -895,3 +898,101 @@ def make_docx_report(
     doc.render(data)
     doc.save(output_docx_path)
     return output_docx_path
+
+def write_sheet_to_book(
+    rows: list[dict],
+    file_path: str,
+    sheet_name: str,
+    aliases: dict[str, str] | None = None,
+    widths: dict[str, int] | None = None,
+) -> str:
+    """
+    Записывает строки в лист Excel-книги через openpyxl.
+
+    rows       — список словарей с одинаковыми ключами
+    file_path  — полный путь к .xlsx (если нет — создаст)
+    sheet_name — имя листа (например, "01. Январь")
+    aliases    — {имя_из_данных: заголовок_в_excel}. Порядок колонок = порядок ключей.
+                 Алиас, начинающийся с "_", выводится НЕ будет (колонка пропускается).
+                 Если None — строится из первой строки (имя:имя), все колонки выводим.
+    widths     — {имя_из_данных: ширина_в_символах}. Ключи — те же, что в aliases
+                 (реальные имена полей). Ширина применяется только к видимым колонкам;
+                 для скрытых (алиас с "_") игнорируется. Опционально.
+
+    Поведение:
+      - файла нет → создаёт книгу и лист
+      - книга есть, листа нет → добавляет лист
+      - лист есть → очищает и пишет заново
+
+    Возвращает путь к файлу.
+    """
+    thin = Side(style="thin", color="858585")
+    border_all = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+    # --- Алиасы и порядок колонок ---
+    if aliases is None:
+        first = rows[0] if rows else {}
+        aliases = {k: k for k in first.keys()}
+
+    visible_keys = [k for k, a in aliases.items() if not str(a).startswith("_")]
+    headers = [aliases[k] for k in visible_keys]
+
+    # --- Открыть или создать книгу ---
+    if os.path.exists(file_path):
+        wb = load_workbook(file_path)
+    else:
+        wb = Workbook()
+        wb.active.title = "__tmp__"
+
+    # --- Получить / создать / очистить лист ---
+    if sheet_name in wb.sheetnames:
+        ws = wb[sheet_name]
+        if ws.max_row > 0:
+            ws.delete_rows(1, ws.max_row)
+    else:
+        ws = wb.create_sheet(title=sheet_name[:31])
+
+    # --- Шапка ---
+    for col_idx, h in enumerate(headers, start=1):
+        c = ws.cell(row=1, column=col_idx, value=h)
+        c.font = Font(bold=True, size=10, name="Arial")
+        c.alignment = Alignment(wrap_text=True, horizontal="center", vertical="center")
+        c.border = border_all
+
+    # --- Данные ---
+    for row_idx, row in enumerate(rows, start=2):
+        for col_idx, key in enumerate(visible_keys, start=1):
+            val = row.get(key, "")
+            c = ws.cell(row=row_idx, column=col_idx, value=val)
+            c.font = Font(size=10, name="Arial")
+            c.alignment = Alignment(wrap_text=True, vertical="top")
+            c.border = border_all
+            c.number_format = "@"   # текстовый формат — чтобы регномера не превращались в даты
+
+    # --- Ширины колонок (по реальным именам полей) ---
+    if widths:
+        for col_idx, key in enumerate(visible_keys, start=1):
+            w = widths.get(key)
+            if w:
+                ws.column_dimensions[ws.cell(row=1, column=col_idx).column_letter].width = w
+
+    # --- Закрепить шапку ---
+    ws.freeze_panes = "A2"
+
+    # --- Автофильтр по шапке ---
+    if headers:
+        last_col_letter = ws.cell(row=1, column=len(headers)).column_letter
+        ws.auto_filter.ref = f"A1:{last_col_letter}{len(rows) + 1}"
+
+    # --- Убрать временный лист ---
+    if "__tmp__" in wb.sheetnames:
+        del wb["__tmp__"]
+
+    # --- Гарантия хотя бы одного листа ---
+    if not wb.sheetnames:
+        wb.create_sheet("Sheet1")
+
+    # --- Сохранить ---
+    os.makedirs(os.path.dirname(file_path) or ".", exist_ok=True)
+    wb.save(file_path)
+    return file_path

@@ -3857,8 +3857,7 @@ class Pozition(_Pozition_base):
     def recalc_get_day_plan_as_fact(self, name_time_etap: str) -> dict | None:  # 19/04/2026 проверено
         
         cust_wends_o = Plans_custom_weekends([self.Пномер])
-        DICT_CLD, current_dict_weekends = cust_wends_o.dict_plans[self.Пномер].calendar_for_plan(
-            self.parent_self.Data_plan.DICT_CLD)
+        current_dict_weekends = cust_wends_o.dict_plans[self.Пномер].current_dict_weekends
         pl_name = 'план_' + name_time_etap
         f_name = 'факт_' + name_time_etap
         dict_days = self.get_day_plan_etap_jurnal()
@@ -3907,11 +3906,11 @@ class Pozition(_Pozition_base):
                 last_date_fact = F.datetostr(F.strtodate(self.row_dates_etap_fact[name_field_end_fact]), "%d\n%m\n%y")
             count_days_before = 0
             fl_find_day_last = False
-            for day, cld_day in DICT_CLD.items():
+            cld = copy.deepcopy(self.parent_self.Data_plan.DICT_CLD)
+            for day, vals in cld.items():
                 day_gui = F.datetostr(day, "%d\n%m\n%y")
 
-                if (fl_find_day_last and not cld_day.is_holyday
-                        and day not in current_dict_weekends and day > F.now('')):
+                if fl_find_day_last and vals['Выходные'] == 0 and day > F.now(''):
                     count_days_before += 1
                 if fl_find_day_last == False and day_gui == last_date_fact:
                     fl_find_day_last = True
@@ -3930,6 +3929,7 @@ class Pozition(_Pozition_base):
             return
 
         summ_plan = 0
+        DICT_CLD = self.parent_self.Data_plan.DICT_CLD
 
         new_last_date = self.row_dates_etap_plan[name_field_end]
         new_first_date = ''
@@ -8488,42 +8488,37 @@ class Plans_custom_weekends():
 
 class Plan_custom_weekends():
     db_kplan = CFG.Config.project.db_kplan
+    current_pnom_kplan_select: int = None
+    current_dict_weekends: dict[datetime.datetime, int] | None = None
 
     def __init__(self, snum_kplan: int, blob_data='None'):
-        self.current_pnom_kplan_select = snum_kplan
+        Plan_custom_weekends.current_pnom_kplan_select = snum_kplan
         self._get_dict_weekends(blob_data)
 
     def __repr__(self):
-        return f"<Plan_custom_weekends {self.current_pnom_kplan_select}: {len(self.current_dict_weekends)} days>"
+        plan_num = Plan_custom_weekends.current_pnom_kplan_select
+        weekends_count = len(
+            Plan_custom_weekends.current_dict_weekends) if Plan_custom_weekends.current_dict_weekends else 0
+        return f"<Plan_custom_weekends {plan_num}: {weekends_count} weekends>"
 
-    def is_weekend(self, day: datetime.datetime) -> bool | None:
-        value = self.current_dict_weekends.get(day)
-        return None if value is None else value == 1
+    def is_weekend(self, day: datetime.datetime):
+        if day not in Plan_custom_weekends.current_dict_weekends:
+            return None
+        if Plan_custom_weekends.current_dict_weekends[day] == 1:
+            return True
+        else:
+            return False
 
-    def calendar_for_plan(self, calendar: dict[datetime.datetime, Month_cld_day]):
-        days = calendar
-        closed = {}
-        for dt, value in self.current_dict_weekends.items():
-            if value == 1:
-                closed[dt] = True
-            elif value == 0 and dt in calendar and calendar[dt].is_holyday:
-                if days is calendar:
-                    days = calendar.copy()
-                days[dt] = copy.copy(calendar[dt])
-                days[dt].is_holyday = False
-        return days, closed
-
-    def _get_dict_weekends(self, blob_data='None'):
+    def _get_dict_weekends(self, blob_data='None') -> dict:
         if blob_data == 'None':
             blob_data = CSQ.custom_request_c(self.db_kplan, f"""SELECT fact_jurnal_blolb_weekends FROM plan 
-                            WHERE Пномер = {self.current_pnom_kplan_select}""", one_column=True,
+                            WHERE Пномер = {Plan_custom_weekends.current_pnom_kplan_select}""", one_column=True,
                                              one=True, hat_c=False)
             if blob_data == False:  # 11.11.25
                 raise ConnectionError(f'Ошибка получения данных _get_dict_weekends')
                 return
 
-        self._original_blob = blob_data
-        if F.is_empty_blob(blob_data):
+        if blob_data is None or blob_data == '' or blob_data == b'':
             dict_weekends = dict()
         else:
             dict_weekends = F.from_binary_pickle(blob_data)
@@ -8536,43 +8531,30 @@ class Plan_custom_weekends():
                 rez_dict_weekends[k] = v
             else:
                 rez_dict_weekends[F.dateStrToStr(k, format_out='')] = v
-        self.current_dict_weekends = rez_dict_weekends
+        Plan_custom_weekends.current_dict_weekends = rez_dict_weekends
 
     def get_list_weekends(self) -> list:
-        list_days_oform = [F.datetostr(day, "%Y-%m-%d")
-                           for day, value in self.current_dict_weekends.items() if value == 1]
-        return ['Не рабочие дни', *sorted(list_days_oform)]
+        list_days_oform = [F.datetostr(_, "%Y-%m-%d") for _ in Plan_custom_weekends.current_dict_weekends]
+        list_days_oform.sort()
+        list_days_oform.insert(0, 'Не рабочие дни')
+        return list_days_oform
 
-    def del_days(self, set_days: set[datetime.datetime]):
-        updated = self.current_dict_weekends.copy()
+    def del_days(self, set_days: {datetime.datetime}):
         for day in set_days:
-            updated.pop(day, None)
-        return self._save(updated)
+            Plan_custom_weekends.current_dict_weekends.pop(day, None)
+        self._save()
 
-    def add_days(self, set_days: set[datetime.datetime], *, working: bool = False):
-        updated = self.current_dict_weekends.copy()
-        updated.update(dict.fromkeys(set_days, 0 if working else 1))
-        return self._save(updated)
+    def add_days(self, set_days: {datetime.datetime}):
+        for day in set_days:
+            Plan_custom_weekends.current_dict_weekends[day] = 1
+        self._save()
 
-    def _save(self, updated):
-        if updated == self.current_dict_weekends:
-            return True
-        blob = F.to_binary_pickle(updated)
-        params = [blob, self.current_pnom_kplan_select]
-        condition = 'fact_jurnal_blolb_weekends IS NULL'
-        if self._original_blob is not None:
-            condition = 'fact_jurnal_blolb_weekends = ?'
-            params.append(self._original_blob)
-        result = CSQ.custom_request_c(
+    def _save(self):
+        CSQ.custom_request_c(
             self.db_kplan,
-            f"""UPDATE plan SET fact_jurnal_blolb_weekends = ?
-                WHERE Пномер = ? AND {condition} RETURNING Пномер""",
-            list_of_lists_c=[params], rez_dict=True)
-        if not result:
-            return False
-        self._original_blob = blob
-        self.current_dict_weekends = updated
-        return True
+            f"""UPDATE plan SET fact_jurnal_blolb_weekends = ? WHERE Пномер = ?""", list_of_lists_c=[
+                [F.to_binary_pickle(Plan_custom_weekends.current_dict_weekends),
+                 Plan_custom_weekends.current_pnom_kplan_select]])
 
 
 class DocumentedVariables():
@@ -13298,7 +13280,15 @@ class Poz_gant():
                     dict_cust_wends: dict[datetime.datetime, bool],
                     recalc_days: datetime.datetime | None = None,
                     recalc_days_end: datetime.datetime | None = None
-                    ) -> dict | None:
+                    ) -> dict:
+
+        def count_holidays(dt_start, dt_end):
+            cnt = 0
+            for dt, month_o in dict_template_cld.items():
+                if dt_end >= dt >= dt_start:
+                    if month_o.is_holyday or dt in dict_cust_wends:
+                        cnt += 1
+            return cnt
 
         start_day = recalc_days
         end_day = recalc_days_end
@@ -13332,34 +13322,44 @@ class Poz_gant():
                         pre_min_date = gr.start
             return tmp_dict_grps, pre_min_date, pre_max_date
 
-        if start_day is None and end_day is not None:
-            shifts = sum(gr.get_max_gr_tbl().s_time_smen for gr in tmp_dict_grps.values() if gr.is_filled)
-            if end_day not in dict_template_cld or shifts <= 0:
-                self.err_recalc.append(f'КПЛ {self.poz_id}. Проверьте дату окончания и нормы этапов.')
-                return None
-            for dt in reversed(dict_template_cld):
-                if dt > end_day or dict_template_cld[dt].is_holyday or dt in dict_cust_wends:
-                    continue
-                shifts -= 1
-                if not shifts:
-                    start_day = dt
-                    break
-            if start_day is None:
-                self.err_recalc.append(f'КПЛ {self.poz_id}. Недостаточно рабочих дней в календаре до даты окончания.')
-                return None
-            end_day = None
+        first_day_gr = start_day if start_day else end_day
 
         pre_tmp_dict_grps = copy.deepcopy(tmp_dict_grps)
-        dict_grps, pre_min_date, pre_max_date = recalc_groups(pre_tmp_dict_grps, copy.copy(start_day))
+        _, pre_min_date, pre_max_date = recalc_groups(pre_tmp_dict_grps, copy.copy(first_day_gr))
         if pre_min_date is None or pre_max_date is None:
             print(f'ERROR recalc_days: pre_min_date is None or pre_max_date is None')
             return row_dates_etap_plan
 
-        if end_day and pre_max_date > end_day:
-            koef_compress = (end_day - start_day).days / (pre_max_date - pre_min_date).days
-            for gr in tmp_dict_grps.values():
-                gr.upd_h(koef_compress)
-            dict_grps, pre_min_date, pre_max_date = recalc_groups(tmp_dict_grps, copy.copy(start_day))
+        dict_grps = None
+        if start_day and not end_day:
+            dict_grps = _
+        if start_day and end_day:
+            if pre_max_date <= end_day:
+                dict_grps = _
+            else:
+                koef_compress = (end_day - start_day).days / (pre_max_date - pre_min_date).days
+                for gr in tmp_dict_grps.values():
+                    gr.upd_h(koef_compress)
+                dict_grps, pre_min_date, pre_max_date = recalc_groups(tmp_dict_grps, copy.copy(start_day))
+
+        if not start_day and end_day:
+            delta_days = (pre_max_date - pre_min_date).days - count_holidays(pre_min_date, pre_max_date)
+            cnter = 0
+            cnter_dt = copy.deepcopy(pre_min_date)
+            while cnter <= delta_days:
+                if cnter_dt not in dict_template_cld:
+                    break
+                if not dict_template_cld[cnter_dt].is_holyday and cnter_dt not in dict_cust_wends:
+                    cnter += 1
+                cnter_dt = F.date_add_days(cnter_dt, -1, '', '')
+
+            start_day = F.date_add_days(pre_min_date, -cnter, '', '')
+            dict_grps, pre_min_date, pre_max_date = recalc_groups(tmp_dict_grps, start_day)
+
+        if dict_grps is None:
+            print(f'ERROR recalc_days: dict_grps is None')
+            return row_dates_etap_plan
+
         for gr, list_tbl_db in fields_db_info.tables_db.dict_groups_gant.items():
             gr_it = dict_grps[gr]
             for name_tbl_db, tmp_dict_grp in gr_it.dict_tbls.items():
@@ -13397,7 +13397,7 @@ class Poz_gant():
 
         
         self._clear()
-        dict_template_cld, dict_cust_wends = plan_custom_weekends.calendar_for_plan(dict_template_cld)
+        dict_cust_wends: dict[datetime.datetime, bool] = plan_custom_weekends.current_dict_weekends
         
         def is_holyday_or_cust_wend(dt_day)->bool:
             cld_day = dict_template_cld[dt_day]
@@ -13540,8 +13540,6 @@ class Poz_gant():
                                                    recalc_days,
                                                    recalc_days_end
                                                    )
-            if row_dates_etap_plan is None:
-                return False
         if dict_cust_limits:
             if not sum(poz.row_time_etap.values()):
                 self.err_recalc.append(f'В позиции {poz.Пномер} нет норм, гант не доступен')
@@ -13727,7 +13725,7 @@ class Poz_gant():
 
                         cell_data = etap_gant_o.get_cell(type_day)
                         val = '' if cell_data is None else cell_data.for_tbl()
-                        tmp_row[cld_day] = val
+                        tmp_row[day_gant_o.day_cld] = val
                         if val:
                             fl_empty = False
 
@@ -14059,12 +14057,7 @@ class Gant():
                     continue
                 day_clnd: Month_cld_day
 
-                common_day = self.dict_template_cld.get(day_clnd.dt_datetime)
-                if common_day and common_day.is_holyday and not day_clnd.is_holyday:
-                    CQT.set_color_text_header_wtab_horisontal_c(tbl, j, 0, 115, 64,
-                                                                F.round_up(app_self.val_masht - 2), True)
-                    tbl.horizontalHeaderItem(j).setToolTip('Рабочий день для этой позиции КПЛ')
-                elif day_clnd.is_holyday:
+                if day_clnd.is_holyday:
                     CQT.set_color_text_header_wtab_horisontal_c(tbl, j, 200, 11, 11,
                                                                 F.round_up(app_self.val_masht - 2), True)
                 else:
@@ -19243,8 +19236,8 @@ def user_access_ext(rule: str = None, msg: bool = True) -> bool:
 
 
 def user_access(db: str = None, rule: str = None, fio: str = None, msg: bool = True, rez='') -> bool:
-    if CFG.Config.user_config.is_developer:
-       return True
+    # if CFG.Config.user_config.is_developer:
+    #    return True
     return user_access_ext(rule, msg)  # TECT новой таблицы по должностям
 
     if db is None:
@@ -20206,7 +20199,7 @@ def check_otk_after_proizv(nom_mk: int,
                 if i == 0:
                     continue
                 pev_oper = dse.Операции[i - 1]
-
+                
                 current_oper_credentials = oper_by_code.get(oper.Опер_код) or {}
                 previous_oper_credentials = oper_by_code.get(pev_oper.Опер_код) or {}
 
