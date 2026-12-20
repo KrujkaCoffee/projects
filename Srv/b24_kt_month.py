@@ -1,15 +1,18 @@
-"""Publish the current Bitrix24 KT workbook from the internal report endpoint."""
+"""Download the current Bitrix24 KT register and save its workbook on MES."""
 
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 import errno
+import gzip
 import hashlib
 import hmac
 from http.client import HTTPException
+import json
+import math
 import os
 from pathlib import Path
 import posixpath
@@ -29,8 +32,15 @@ from zlib import error as ZlibError
 MOSCOW = timezone(timedelta(hours=3), "MSK")
 ENDPOINT_PATH = "/local/kt-monthly/report.php"
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+RAW_MIME = "application/gzip"
+RAW_FORMAT = "crm-kt-ndjson-v1"
 MAX_DOWNLOAD_BYTES = 32 * 1024 * 1024
 MAX_WORKBOOK_BYTES = 256 * 1024 * 1024
+MAX_RAW_BYTES = 256 * 1024 * 1024
+MAX_RAW_LINE = 4 * 1024 * 1024
+MAX_ACL_BYTES = 64 * 1024 * 1024
+MAX_ROWS = 200_000
+MAX_LOCAL_XML_BYTES = 1024 * 1024 * 1024
 MAX_METADATA_BYTES = 1024 * 1024
 REQUEST_TIMEOUT = 15
 DOWNLOAD_TIMEOUT = 120
@@ -58,6 +68,12 @@ HEADERS = (
     "Кто внёс",
     "Отметка сверки",
     "Комментарий",
+)
+EVENT_DATE = re.compile(r"Дата выгрузки ([0-9]{2}\.[0-9]{2}\.[0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2})(?=\s|[.;]|$)")
+INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+MONTH_NAMES = (
+    "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+    "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь",
 )
 
 
@@ -155,14 +171,17 @@ def _header(headers, name: str) -> str:
     return values[0]
 
 
-def _response_metadata(response, month: str) -> tuple[date, int, str]:
+def _response_metadata(response, month: str) -> tuple[date, int, str, str]:
     headers = response.headers
-    if response.status != 200 or _header(headers, "Content-Type") != XLSX_MIME:
+    mime = _header(headers, "Content-Type")
+    if response.status != 200 or mime not in (RAW_MIME, XLSX_MIME):
+        raise ReportError("Битрикс24 вернул ответ другого формата.")
+    if mime == RAW_MIME and _header(headers, "X-KT-Format") != RAW_FORMAT:
         raise ReportError("Битрикс24 вернул ответ другого формата.")
     if _header(headers, "X-KT-Month") != month:
         raise ReportError("Месяц в ответе Битрикс24 отличается от запрошенного.")
     if headers.get_all("Content-Encoding", []) not in ([], ["identity"]):
-        raise ReportError("Битрикс24 вернул неподдерживаемое кодирование XLSX.")
+        raise ReportError("Битрикс24 вернул неподдерживаемое кодирование ответа.")
     through_value = _header(headers, "X-KT-Through")
     if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", through_value) is None:
         raise ReportError("Некорректная дата среза Битрикс24.")
@@ -174,19 +193,19 @@ def _response_metadata(response, month: str) -> tuple[date, int, str]:
         raise ReportError("Дата среза Битрикс24 вне допустимого периода.")
     size_value = _header(headers, "Content-Length")
     if re.fullmatch(r"[1-9][0-9]{0,8}", size_value) is None or int(size_value) > MAX_DOWNLOAD_BYTES:
-        raise ReportError(f"Размер XLSX должен быть от 1 до {MAX_DOWNLOAD_BYTES} байт.")
+        raise ReportError(f"Размер ответа должен быть от 1 до {MAX_DOWNLOAD_BYTES} байт.")
     etag = _header(headers, "ETag")
     if re.fullmatch(r'"[a-f0-9]{64}"', etag) is None:
-        raise ReportError("Битрикс24 вернул некорректный ETag XLSX.")
-    return through, int(size_value), etag[1:-1]
+        raise ReportError("Битрикс24 вернул некорректный ETag.")
+    return through, int(size_value), etag[1:-1], mime
 
 
-def _download(url: str, token: str, month: str, stream) -> tuple[date, int]:
+def _download(url: str, token: str, month: str, stream) -> tuple[date, int, str]:
     opener = build_opener(_NoRedirect(), HTTPSHandler(context=ssl.create_default_context()))
     req = Request(
         f"{url}?month={month}",
         headers={
-            "Accept": XLSX_MIME,
+            "Accept": RAW_MIME,
             "Accept-Encoding": "identity",
             "Authorization": f"Bearer {token}",
         },
@@ -195,7 +214,7 @@ def _download(url: str, token: str, month: str, stream) -> tuple[date, int]:
     try:
         deadline = time.monotonic() + DOWNLOAD_TIMEOUT
         with opener.open(req, timeout=REQUEST_TIMEOUT) as response:
-            through, expected_size, expected_digest = _response_metadata(response, month)
+            through, expected_size, expected_digest, mime = _response_metadata(response, month)
             digest = hashlib.sha256()
             written = 0
             while written < expected_size:
@@ -213,12 +232,12 @@ def _download(url: str, token: str, month: str, stream) -> tuple[date, int]:
         error.close()
         raise ReportError(f"Битрикс24 отказал в выгрузке, HTTP {error.code}.") from None
     except (TimeoutError, URLError, ssl.SSLError, HTTPException):
-        raise ReportError("Не удалось получить XLSX из Битрикс24 за один HTTPS-запрос.") from None
+        raise ReportError("Не удалось получить выгрузку Битрикс24 за один HTTPS-запрос.") from None
     if written != expected_size:
-        raise ReportError("Получен неполный XLSX.")
+        raise ReportError("Получен неполный файл выгрузки.")
     if not hmac.compare_digest(digest.hexdigest(), expected_digest):
-        raise ReportError("Не совпала контрольная сумма XLSX.")
-    return through, written
+        raise ReportError("Не совпала контрольная сумма выгрузки.")
+    return through, written, mime
 
 
 def _metadata_part(book: ZipFile, name: str):
@@ -334,6 +353,145 @@ def _verify_workbook(path: Path) -> None:
         raise ReportError("Ответ Битрикс24 не является читаемой книгой XLSX.") from None
 
 
+def _read_raw_records(path: Path):
+    remaining = MAX_RAW_BYTES
+    try:
+        with gzip.open(path, "rb") as stream:
+            while line := stream.readline(min(MAX_RAW_LINE, remaining) + 1):
+                if len(line) > remaining or len(line) > MAX_RAW_LINE or not line.endswith(b"\n"):
+                    raise ReportError("Превышен размер данных или найдена неполная строка выгрузки.")
+                remaining -= len(line)
+                try:
+                    yield json.loads(line.decode("utf-8"))
+                except (ValueError, RecursionError):
+                    raise ReportError("Битрикс24 вернул некорректную строку JSON.") from None
+    except (gzip.BadGzipFile, EOFError, ZlibError):
+        raise ReportError("Повреждён gzip-файл реестра.") from None
+
+
+def _cell_text_size(value: str) -> tuple[int, int]:
+    try:
+        if len(value.encode("utf-16-le")) > 2 * 32767 or INVALID_XML.search(value):
+            raise ReportError("Выгрузка содержит текст вне допустимых пределов Excel.")
+        byte_count = len(value.encode("utf-8"))
+    except UnicodeError:
+        raise ReportError("Выгрузка содержит неподдерживаемые символы Unicode.") from None
+    xml_bytes = (byte_count + 4 * (value.count("&") + value.count("\r"))
+                 + 3 * (value.count("<") + value.count(">")))
+    return byte_count, xml_bytes
+
+
+def _validated_raw_rows(path: Path, month: str, through: date):
+    acl: dict[int, tuple[str, int]] = {}
+    acl_bytes = row_count = 0
+    remaining_xml = MAX_LOCAL_XML_BYTES
+    eof = object()
+    with closing(_read_raw_records(path)) as records:
+        if next(records, None) != {"format": RAW_FORMAT, "month": month, "headers": list(HEADERS)}:
+            raise ReportError("Месяц или 19 заголовков в данных отличаются от ожидаемых.")
+        for record in records:
+            if isinstance(record, dict) and record.keys() == {"acl", "value"}:
+                index, value = record["acl"], record["value"]
+                if type(index) is not int or index != len(acl) + 1 or index > MAX_ROWS or not isinstance(value, str):
+                    raise ReportError("Некорректная запись справочника субъектов доступа.")
+                text_bytes, xml_bytes = _cell_text_size(value)
+                acl_bytes += text_bytes
+                if acl_bytes > MAX_ACL_BYTES:
+                    raise ReportError("Справочник субъектов доступа превышает лимит.")
+                acl[index] = value, xml_bytes
+                continue
+            if isinstance(record, dict) and record.keys() == {"rows", "through"}:
+                if (
+                    type(record["rows"]) is not int or record["rows"] != row_count
+                    or record["through"] != through.isoformat()
+                ):
+                    raise ReportError("Итоговое число строк или дата среза не совпали с ожиданием.")
+                if next(records, eof) is not eof:
+                    raise ReportError("После итоговой строки выгрузки есть лишние данные.")
+                return
+            if not isinstance(record, list) or len(record) != len(HEADERS):
+                raise ReportError("Строка реестра должна содержать 19 граф.")
+            if row_count == MAX_ROWS:
+                raise ReportError("Превышен лимит строк в месячном реестре.")
+            row_count += 1
+            remaining_xml -= 160 * (len(HEADERS) + 1)
+            for index, value in enumerate(record):
+                if index == 7 and isinstance(value, dict) and value.keys() == {"acl"}:
+                    ref = value["acl"]
+                    if type(ref) is not int or ref not in acl:
+                        raise ReportError("Не найдена ссылка на субъектов доступа в справочнике.")
+                    record[index], xml_bytes = acl[ref]
+                    remaining_xml -= xml_bytes
+                elif isinstance(value, str):
+                    remaining_xml -= _cell_text_size(value)[1]
+                elif value is not None:
+                    try:
+                        valid = type(value) in (int, float) and math.isfinite(value)
+                    except OverflowError:
+                        valid = False
+                    if not valid:
+                        raise ReportError("В строке реестра есть недопустимое значение.")
+            if remaining_xml < 0:
+                raise ReportError("Месячный лист превышает локальный лимит размера Excel.")
+            note = record[18]
+            stamp = EVENT_DATE.search(note) if isinstance(note, str) else None
+            try:
+                event_day = datetime.strptime(stamp[1], "%d.%m.%Y %H:%M:%S").date() if stamp else None
+            except ValueError:
+                event_day = None
+            if event_day is None or event_day.strftime("%Y-%m") != month or event_day > through:
+                raise ReportError("Дата выгрузки в строке вне периода месячного среза.")
+            yield record
+    raise ReportError("В выгрузке отсутствует итоговая строка.")
+
+
+def _build_local_workbook(raw: Path, output: Path, month: str, through: date) -> None:
+    try:
+        from openpyxl import Workbook
+        from openpyxl.cell import WriteOnlyCell
+        from openpyxl.cell.cell import ERROR_CODES
+        from openpyxl.styles import Font
+        from openpyxl.utils import get_column_letter
+    except ImportError:
+        raise ReportError("Для сборки XLSX на MES требуется openpyxl.") from None
+
+    book = Workbook(write_only=True)
+    sheet = book.create_sheet(f"{month[-2:]} {MONTH_NAMES[int(month[-2:]) - 1]}")
+    sheet.freeze_panes = "A2"
+    widths = (20, 23, 16, 48, 32, 54, 28, 64, 46, 22, 18, 38, 22, 24, 45, 22, 22, 24, 48)
+    for index, width in enumerate(widths, 1):
+        sheet.column_dimensions[get_column_letter(index)].width = width
+    header = [WriteOnlyCell(sheet, value=name) for name in HEADERS]
+    for cell in header:
+        cell.font = Font(bold=True)
+    sheet.append(header)
+    count = 0
+    try:
+        with closing(_validated_raw_rows(raw, month, through)) as rows:
+            for row in rows:
+                count += 1
+                if type(row[1]) in (int, float):
+                    cell = WriteOnlyCell(sheet, value=row[1])
+                    cell.number_format = "dd.mm.yyyy hh:mm:ss"
+                    row[1] = cell
+                for index, value in enumerate(row):
+                    if isinstance(value, str) and (value.startswith("=") or value in ERROR_CODES):
+                        cell = WriteOnlyCell(sheet, value=value)
+                        cell.data_type = "s"
+                        row[index] = cell
+                sheet.append(row)
+        sheet.auto_filter.ref = f"A1:S{count + 1}"
+        book.save(output)
+    finally:
+        writer = sheet._writer
+        if writer is not None and Path(writer.out).exists():
+            # openpyxl removes the temporary worksheet on successful save.
+            if not sheet.closed:
+                with suppress(Exception):
+                    sheet.close()
+            writer.cleanup()
+
+
 def export_month(month: str | None = None, output_dir: str | Path | None = None) -> ExportResult:
     """Download and atomically replace just the report for the current Moscow month."""
     current = _current_month()
@@ -354,26 +512,27 @@ def export_month(month: str | None = None, output_dir: str | Path | None = None)
             if age < COOLDOWN_SECONDS:
                 return ExportResult("cooldown", target)
             last_attempt.touch()
-            temporary = None
-            try:
-                with tempfile.NamedTemporaryFile(mode="wb", prefix=".b24-kt-", suffix=".tmp",
-                                                 dir=folder, delete=False) as stream:
-                    temporary = Path(stream.name)
-                    through, size = _download(url, token, month, stream)
-                _verify_workbook(temporary)
+            with tempfile.TemporaryDirectory(prefix=".b24-kt-", dir=folder) as directory:
+                payload = Path(directory) / "download"
+                with payload.open("wb") as stream:
+                    through, _, mime = _download(url, token, month, stream)
+                if mime == RAW_MIME:
+                    temporary = payload.with_suffix(".xlsx")
+                    _build_local_workbook(payload, temporary, month, through)
+                else:
+                    temporary = payload
+                    _verify_workbook(temporary)
                 if month != _current_month():
                     raise ReportError("За время выгрузки начался новый месяц по Москве.")
+                size = temporary.stat().st_size
                 os.replace(temporary, target)
-            finally:
-                if temporary is not None:
-                    temporary.unlink(missing_ok=True)
     except _Busy:
         return ExportResult("busy", target)
     return ExportResult("saved", target, through, size)
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Скачать XLSX реестра КТ Битрикс24 за текущий месяц по Москве.")
+    parser = argparse.ArgumentParser(description="Скачать реестр КТ Битрикс24 и собрать XLSX за текущий месяц по Москве.")
     parser.add_argument("--month", help="YYYY-MM, по умолчанию текущий месяц по Москве")
     parser.add_argument("--output-dir", type=Path, help="Каталог для месячного XLSX")
     args = parser.parse_args(argv)
