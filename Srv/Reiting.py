@@ -7,8 +7,7 @@ import socket
 import copy
 import sys
 from datetime import datetime, timedelta #28.10.25
-
-
+from typing import Any, Callable
 
 if socket.gethostname() == 'SRV-MES':#"POW-ING22":
     now = datetime.now().strftime('%Y-%m')
@@ -51,6 +50,7 @@ import user_calendar
 
 
 CFG_prj = USRCNF.Config.project
+CFG = USRCNF.Config
 # pyinstaller.exe --onefile main.py
 
 # m = ERP.OrdersComposit()
@@ -2533,6 +2533,7 @@ except Exception as e:
     time.sleep(160)
     sys.exit(1)
 
+
 def sync_required_kd_date():
     rows = CSQ.custom_request_c(db_kplan, """
         SELECT p."Пномер", s."Имя", p."Фдата_получения_КД", k."Пдата_треб_КД",
@@ -2575,8 +2576,60 @@ def sync_required_kd_date():
         """, list_of_lists_c=changes)
         if ok is False or ok is None:
             raise RuntimeError("Не удалось обновить требуемую дату КД")
-sync_required_kd_date()
-quit()
+
+
+def update_secrets(debug: bool = False):
+    if CFG.app_constants.IS_SERVER:
+        debug = False
+    CHAT_ID = 112572 if not debug else 90445
+    PUT_KT = "O://ОБЩАЯ//Обмен//Реестр сведений КТ"
+    if debug:
+        if USRCNF.Config.user_config.User.login == 'a.belyakov':
+            PUT_KT = "C://Users//a.belyakov//Work folders//Desktop//временная"
+    EMO_SUCCESS = CMS.CEMOJ.СтатусыПроизводства.running
+    EMO_ERROR = CMS.CEMOJ.СтатусыПроизводства.stopped
+    NAME_MAINTAIN = '' # что за обработка
+
+    def gen_save_send(NAME_MAINTAIN,fnc_generate:Callable[[],list[str]]):
+        msg = ''
+        try:
+            base_msg = [f'{EMO_SUCCESS} {NAME_MAINTAIN} на {F.now("%d.%m.%Y")} обновлен']
+            msg_details = fnc_generate()
+            base_msg.extend(msg_details)
+            msg = '\n'.join(base_msg)
+        except Exception as e:
+            msg = f'{EMO_ERROR} Ошибка обновления {NAME_MAINTAIN} на {F.now("%d.%m.%Y")}'
+            logger.error(msg, exc_info=e)
+        finally:
+            sender = CB24.B24Sender()
+            sender.send_msg_by_chat_id(CHAT_ID, msg)
+
+    # ================== Реестр документов ====================
+    NAME_MAINTAIN = 'Реестр документов КТ'
+
+    def fnc_gen_register():
+        tbl_data, dict_headers = reports.generate_register_of_commercial_secrets(test_mode=debug)
+
+        info_save_rows = []
+        for it in tbl_data:
+            result_save = reports.save_data_to_book(it["rows"], PUT_KT, it["book"],
+                                                    it["sheet"], dict_headers)
+            info_save_rows.append(result_save)
+        return info_save_rows
+
+    gen_save_send(NAME_MAINTAIN, fnc_gen_register)
+    # ================== Журнал доступа ====================
+    NAME_MAINTAIN = 'Журнал доступа КТ'
+    def fnc_gen_access_log():
+        tbl_data, dict_headers = reports.generate_access_log_secrets()
+        book_name = "1С_Журнал_доступа"
+        sheet_name = "Доступы"
+        book_info = reports.save_data_to_book(tbl_data, PUT_KT, book_name, sheet_name,
+                                              dict_headers)
+        return [book_info]
+
+    gen_save_send(NAME_MAINTAIN,fnc_gen_access_log)
+
 
 data = F.now()
 
@@ -2585,9 +2638,10 @@ CALC_user_calendar = True
 
 metka = ''
 
-counter_timer_middle = 3600 * 24
-# count_reset_middle = 3600 * 24  # каждые 24 часа обновление
-count_reset_middle = 3600 * 0.5  # каждые 24 часа обновление
+vrem = 600 # 10 минут
+
+counter_timer_middle = 3600 * 24 # каждые 24 часа обновление
+count_reset_middle = 3600 * 0.5  # каждые 0.5 часа сброс
 
 counter_timer_2h = 3600 * 2
 count_reset_2h = 3600 * 2  # каждые 2 часа обновление
@@ -2595,7 +2649,81 @@ count_reset_2h = 3600 * 2  # каждые 2 часа обновление
 counter_timer = 3600 * 0.5
 count_reset = 3600 * 0.5  # каждые 0.5 часа обновление
 
-vrem = 600
+class IntervalTrigger:
+    """
+    Триггер «раз в N минут» с опцией «заряжен сразу».
+
+    Параметры конструктора:
+        name (str)        — имя для логов.
+        interval_min (int|float) — интервал срабатывания в минутах.
+        charged (bool)    — если True, экземпляр СРАЗУ считается набравшим
+                            интервал: первый же подходящий по окну тик
+                            сработает. Нужно, чтобы после рестарта
+                            не пропустить ночное окно.
+                            По умолчанию False (копится с нуля).
+
+    Пример:
+        t24h = IntervalTrigger('ночная обработка', 24*60, charged=True)
+        t2h  = IntervalTrigger('раз в 2ч',        2*60)
+        t30m = IntervalTrigger('раз в 30м',       30)
+
+        while True:
+            t24h.tick(10); t2h.tick(10); t30m.tick(10)
+
+            # окно проверяем снаружи, до consume()
+            if t24h.is_due() and (current_hour >= 23 or current_hour <= 6):
+                t24h.consume()
+                do_treatment_24h()
+
+            if t2h.is_due_and_consume():
+                do_2h()
+
+            if t30m.is_due_and_consume():
+                do_30m()
+    """
+
+    def __init__(self, name: str, interval_min: float, charged: bool = False):
+        if interval_min <= 0:
+            raise ValueError('interval_min должен быть > 0')
+        self.name = name
+        self.interval_min = interval_min
+        # charged=True → интервал уже «набран», is_due() сразу True
+        self._elapsed_min = interval_min if charged else 0.0
+
+    def tick(self, minutes: float) -> None:
+        """Сообщить, что прошло `minutes` минут."""
+        if minutes <= 0:
+            raise ValueError('minutes должен быть > 0')
+        self._elapsed_min += minutes
+
+    def is_due(self) -> bool:
+        """Только смотрит. НЕ сбрасывает. Безопасно для проверок в окне."""
+        return self._elapsed_min >= self.interval_min
+
+    def consume(self) -> None:
+        """Сбросить счётчик. Вызывать, когда реально сработали."""
+        self._elapsed_min = 0.0
+
+    def is_due_and_consume(self) -> bool:
+        """Удобный шорткат: check + reset. Для триггеров без окна."""
+        if self._elapsed_min >= self.interval_min:
+            self._elapsed_min = 0.0
+            return True
+        return False
+
+    def mark_due(self) -> None:
+        """Принудительно зарядить (например, по внешнему событию)."""
+        self._elapsed_min = self.interval_min
+
+    def reset(self) -> None:
+        self._elapsed_min = 0.0
+
+    @property
+    def elapsed_min(self) -> float:
+        return self._elapsed_min
+
+    def __repr__(self) -> str:
+        return f'<IntervalTrigger {self.name!r}: {self._elapsed_min:.1f}/{self.interval_min} мин>'
 
 class FinishDay():
     def __init__(self):
@@ -2631,216 +2759,218 @@ class FinishDay():
             return False
         return group_result['success'] and single_result['success']
 
-#update_vid_rab_from_1c()#
-#quit()
-#user_calendar.main()
-#quit()
-#nomen_erp.obn_mat_erp_file(db_mater)
-#check_and_calc_plan_kpl()
-#calc_fact_naruads_for_kpl()
-#update_napravl_deyat()
-#quit()
-#plan_it_form_b24()
+
+t24h = IntervalTrigger('раз в 24ч', interval_min=24 * 60, charged=True) # каждые 24 часа обновление
+t2h  = IntervalTrigger('раз в 2ч',  interval_min=2 * 60) # каждые 2 часа обновление
+t30m = IntervalTrigger('раз в 30м', interval_min=30) # каждые 0.5 часа обновление
+t10m = IntervalTrigger('раз в 10м', interval_min=10) # каждые 10 мин обновление
+
+if bool('test') == False:
+    update_secrets(True)
+    quit()
+
+with decorated_log('Синхронизация требуемой даты КД'):
+    sync_required_kd_date()
+
 update_organization_structure()
-finish_day_o = FinishDay()
+finish_day_o = FinishDay() #«ровно один раз за ночь, рестарт не страшен, пропуск ночи — страшен».
 while True:
-    counter_timer += vrem
-    counter_timer_middle += vrem
-    counter_timer_2h += vrem
-    print(f'{F.now()} counter_mater: {counter_timer}/{count_reset}')
-    print(f'{F.now()} counter_mater: {counter_timer_middle}/{count_reset_middle}')
+    t24h.tick(vrem/60) #«раз в 24ч от последнего выстрела, рестарт сбрасывает прогресс, пропуск окна переживается»
+    t2h.tick(vrem/60)
+    t30m.tick(vrem/60)
+    t10m.tick(vrem/60)
+
+    print(f'{F.now()} {t24h} | {t2h} | {t30m}')
+
 
     current_hour = datetime.now().hour
-
-    finish_day_o.processing(current_hour)
-
-    if counter_timer_middle >= count_reset_middle and (current_hour >= 23 or current_hour <= 6): #01.09.25
-        counter_timer_middle = 0
-
-        try:
-            instance = AutoBreaks()
-            with decorated_log('Приостановка групповых нарядов'):
-                instance.pause_group_naryads()
-            with decorated_log('Создание перерывов'):
-                instance.run()
-        except Exception as e:
-            logger.error('Создание перерывов ошибка', exc_info=e)
-
-
-        ## обновление update_napravl_deyat
-        try:
-            if CALC_SINCHRONS:
-                update_napravl_deyat()
-        except Exception as e:
-            logger.error('Ошибка при попытке обновить db_kplan.napravl_deyat', exc_info=e)
-
-        ## обновление dolgn_etap
-        try:
-            if CALC_SINCHRONS:
-                update_dolgn_etap()
-        except Exception as e:
-            logger.error(f'Ошибка при обновлении db_naryad.dolgn_etap', exc_info=e)
-
-        ## обновление видов работ
-        try:
-            if CALC_SINCHRONS:
-                update_vid_rab_from_1c()
-        except:
-            print(f'Не удачная попытка обновление видов работ')
-
-        # обновление месячного отчета
-        try:
-            if CALC_SINCHRONS:
-                print('\n')
-                calc_execute_month_plan()
-            pass
-        except:
-            print(f'Не удачная попытка обновления месячного отчета')
-        check_plan_fact_workforce_tables() #23.09.25
-
-        ## скачивание плана ИТ Б24
-        plan_it_form_b24()
-        try: #28.10.25
-            """Чистка кэша БД"""
-            DbCacheCleaner.clean()
-        except Exception as e:
-            logger.error(f'Ошибка чистки временных таблиц', exc_info=e)
-
-    if counter_timer_2h >= count_reset_2h:
-        counter_timer_2h = 0
-        # Выставление статусов
-        if CALC_SINCHRONS:
-            try:
-                sync_prepared_without_zero()
-            except Exception:
-                logger.exception('Ошибка повторной сверки статусов КПЛ')
-        ## обновление сотрудников
-        try:
-            if CALC_SINCHRONS:
-                with decorated_log('Синхронизация подразделений / структуры предприятия'):
-                    update_organization_structure()
-                    update_podrazdeleniya()
-                    update_employee_registr_states_from_1c()
-                    update_emploee_to_db_from_1c(True)
-            history_ok = fill_worker_history()
-            professions_ok = fill_professions()
-            if CALC_user_calendar:
-                with decorated_log('Синхронизация календарей user_calendar'):
-                    user_calendar.main(refresh_employee=bool(history_ok and professions_ok))
-        except Exception as e:
-            logger.error(f'Неудачная попытка обновления сотрудников', exc_info=e)
-
-        try:
-            print('\n')
-            calc_fact_naruads_for_kpl()
-        except Exception as e:
-            logger.error(f'Неудачная попытка обновления Факт нарядов для плана', exc_info=e)
-
-
-    if counter_timer >= count_reset:
-        counter_timer = 0
-
-        # обновление статусов КПЛ ТЧ
-        # check_and_calc_plan_kpl()
-        try:
-            if CALC_SINCHRONS:
-                print('\n')
-                check_and_calc_plan_kpl()
-        except Exception as e:
-            logger.error('Неудачная попытка обновления статусов КПЛ ТЧ', exc_info=e)
-
-        # # обновление материалов 23.09.25
-        # try:
-        #     if CALC_SINCHRONS:
-        #         print('\n')
-        #         nomen_erp.obn_mat_erp_file(db_mater)
-        #     pass
-        # except:
-        #     print(f'Не удачная попытка обновления материалов')
-
-        # обновление выпусков db.kplan releases_from_erp
-        try:
-            if CALC_SINCHRONS:
-                upload_two_years_docs_releases(True)
-            pass
-        except Exception as e:
-            logger.error(f'Неудачная попытка обновления выпусков', exc_info=e)
-
     try:
-        print(f'#==={F.now()}====#')
-        print(f'Расчет производительности')
+        finish_day_o.processing(current_hour) #Приостановка групповых и одиночных нарядов
 
-        # export_data_for_excel_plan()
+        if t10m.is_due_and_consume():
+            print(f'#==={F.now()}====#')
+            print(f'Расчет производительности')
 
-        # VIR.conversion_file_from_zp_into_picle_c('O:\Производство Powerz\Отдел управления\табель УРВ' + F.sep() + 'employeeFOT.txt',
-        #                               F.scfg('BDact') + F.sep() + 'tmp_empl_fant.pickle')
+            # export_data_for_excel_plan()
 
-        metka = 'подготовка расчета производительности '
-        itog, metka, dict_masters = CMS.calc_productivity_c(data, db_users, db_naryad, db_act, db_kplan, DICT_EMPLOEE,
-                                                            DICT_PRICE_BRAK, CALC_BASE_ONLY_PREM=True,
-                                                            podrazdelenie='Сборочный цех Производства',
-                                                            organization='Пауэрз')
+            # VIR.conversion_file_from_zp_into_picle_c('O:\Производство Powerz\Отдел управления\табель УРВ' + F.sep() + 'employeeFOT.txt',
+            #                               F.scfg('BDact') + F.sep() + 'tmp_empl_fant.pickle')
 
-        if itog == '':
-            print(f'Ошибка {metka}')
-            continue
-        [_.pop('Сет_нарядов', None) for _ in itog]
-        itog_wo_set_nar = itog
-        F.write_json_c(itog_wo_set_nar, r"Z:\Data\Virabotka_sbdn.json", False)
+            metka = 'подготовка расчета производительности '
+            itog, metka, dict_masters = CMS.calc_productivity_c(data, db_users, db_naryad, db_act, db_kplan, DICT_EMPLOEE,
+                                                                DICT_PRICE_BRAK, CALC_BASE_ONLY_PREM=True,
+                                                                podrazdelenie='Сборочный цех Производства',
+                                                                organization='Пауэрз')
 
-        # arr_msg = F.open_file_c(r"Z:\ProdSoft\Data\Создание\Data\Msg_tel.txt",utf8=True)
-        list_masters_brak = [[dict_masters[_]['Подразделение'], _, str(round(dict_masters[_]['Вычет']))] for _ in
-                             dict_masters.keys()]
-        list_masters_brak.insert(0, ['Подразделение', 'ФИО', 'Вычет, %'])
-        F.write_json_c(list_masters_brak, r"Z:\Data\msg_sbdn.json", False)
-        arr_msg = F.list_txt_table_c(list_masters_brak)
+            if itog == '':
+                print(f'Ошибка {metka}')
+                continue
+            [_.pop('Сет_нарядов', None) for _ in itog]
+            itog_wo_set_nar = itog
+            F.write_json_c(itog_wo_set_nar, r"Z:\Data\Virabotka_sbdn.json", False)
 
-        XML_mssg = []
-        XML_mssg.append('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
-        XML_mssg.append('<Root xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">')
-        for i in arr_msg:
-            XML_mssg.append('        <msg>' + i + "</msg>")
-        XML_mssg.append('</Root>')
-        F.write_file_c(r"Z:\Data\msg_sbdn.xml", XML_mssg, '', False, True)
-        F.write_file_c(r"O:\Журналы и графики\Ведомости для передачи\msg_sbdn.xml", XML_mssg, '', False, True)
-        try:
-            F.write_file_c(r"C:\DB_srv\msg_sbdn.xml", XML_mssg, '', False, True)
-        except:
-            print(fr'Ошибка выгрузки C:\DB_srv\msg_sbdn.xml')
-            pass
+            # arr_msg = F.open_file_c(r"Z:\ProdSoft\Data\Создание\Data\Msg_tel.txt",utf8=True)
+            list_masters_brak = [[dict_masters[_]['Подразделение'], _, str(round(dict_masters[_]['Вычет']))] for _ in
+                                 dict_masters.keys()]
+            list_masters_brak.insert(0, ['Подразделение', 'ФИО', 'Вычет, %'])
+            F.write_json_c(list_masters_brak, r"Z:\Data\msg_sbdn.json", False)
+            arr_msg = F.list_txt_table_c(list_masters_brak)
 
-        metka = 'формировка таблицы'
-        XML = []
-        XML.append('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
-        XML.append('<Root xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">')
-        XML.append("<date>" + F.now("%d.%m.%Y %H:%M:%S") + "</date>")
-        spis_isp_kol = ['fio', 'dol', 'prc', 'e_prc']
-        for i in range(len(itog_wo_set_nar)):
-            XML.append('    <Emploe>')
-            if itog_wo_set_nar[i]["Итог"] < 300:
-                XML.append('        <' + spis_isp_kol[
-                    0] + '>' + f'{str(itog_wo_set_nar[i]["ФИО"])}            (Итог {str(itog_wo_set_nar[i]["Итог"])}%)</{spis_isp_kol[0]}>')
-                XML.append(
-                    '        <' + spis_isp_kol[1] + '>' + str(itog_wo_set_nar[i]["Должность"]) + "</" + spis_isp_kol[
-                        1] + ">")
-                XML.append(
-                    '        <' + spis_isp_kol[2] + '>' + str(itog_wo_set_nar[i]["кг."]) + "</" + spis_isp_kol[2] + ">")
-                XML.append(
-                    '        <' + spis_isp_kol[3] + '>' + str(round(F.valm(itog_wo_set_nar[i]['Брак']), 1)) + "</" +
-                    spis_isp_kol[3] + ">")
-            XML.append('    </Emploe>')
-        XML.append('</Root>')
-        F.write_file_c(r"Z:\Data\Virabotka_sbdn.xml", XML, '', False, True)
-        # F.write_file_c(r"Z:\Data\Virabotka_sbdn.txt",itog_wo_set_nar,'|')
-        F.write_file_c(r"O:\Журналы и графики\Ведомости для передачи\Virabotka_sbdn.xml", XML, '', False, True)
-        try:
-            F.write_file_c(r"C:\DB_srv\Virabotka_sbdn.xml", XML, '', False, True)
-        except:
-            print(fr'Ошибка выгрузки C:\DB_srv\Virabotka_sbdn.xml')
-            pass
-        # F.write_file_c(r"O:\Журналы и графики\Ведомости для передачи\Virabotka_sbdn.txt",itog_wo_set_nar,'|')
+            XML_mssg = []
+            XML_mssg.append('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
+            XML_mssg.append('<Root xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">')
+            for i in arr_msg:
+                XML_mssg.append('        <msg>' + i + "</msg>")
+            XML_mssg.append('</Root>')
+            F.write_file_c(r"Z:\Data\msg_sbdn.xml", XML_mssg, '', False, True)
+            F.write_file_c(r"O:\Журналы и графики\Ведомости для передачи\msg_sbdn.xml", XML_mssg, '', False, True)
+            try:
+                F.write_file_c(r"C:\DB_srv\msg_sbdn.xml", XML_mssg, '', False, True)
+            except:
+                print(fr'Ошибка выгрузки C:\DB_srv\msg_sbdn.xml')
+                pass
 
-        # CMS.list_calc_tehnologs(F.bdcfg('Naryad'),F.bdcfg('BD_users'),F.bdcfg('db_resxml'),BD_dse) #Отключено жо момента как нач ТО доработает методу управления выработкой( обрабатывается в модуле ТК )
+            metka = 'формировка таблицы'
+            XML = []
+            XML.append('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
+            XML.append('<Root xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">')
+            XML.append("<date>" + F.now("%d.%m.%Y %H:%M:%S") + "</date>")
+            spis_isp_kol = ['fio', 'dol', 'prc', 'e_prc']
+            for i in range(len(itog_wo_set_nar)):
+                XML.append('    <Emploe>')
+                if itog_wo_set_nar[i]["Итог"] < 300:
+                    XML.append('        <' + spis_isp_kol[
+                        0] + '>' + f'{str(itog_wo_set_nar[i]["ФИО"])}            (Итог {str(itog_wo_set_nar[i]["Итог"])}%)</{spis_isp_kol[0]}>')
+                    XML.append(
+                        '        <' + spis_isp_kol[1] + '>' + str(itog_wo_set_nar[i]["Должность"]) + "</" + spis_isp_kol[
+                            1] + ">")
+                    XML.append(
+                        '        <' + spis_isp_kol[2] + '>' + str(itog_wo_set_nar[i]["кг."]) + "</" + spis_isp_kol[2] + ">")
+                    XML.append(
+                        '        <' + spis_isp_kol[3] + '>' + str(round(F.valm(itog_wo_set_nar[i]['Брак']), 1)) + "</" +
+                        spis_isp_kol[3] + ">")
+                XML.append('    </Emploe>')
+            XML.append('</Root>')
+            F.write_file_c(r"Z:\Data\Virabotka_sbdn.xml", XML, '', False, True)
+            # F.write_file_c(r"Z:\Data\Virabotka_sbdn.txt",itog_wo_set_nar,'|')
+            F.write_file_c(r"O:\Журналы и графики\Ведомости для передачи\Virabotka_sbdn.xml", XML, '', False, True)
+            try:
+                F.write_file_c(r"C:\DB_srv\Virabotka_sbdn.xml", XML, '', False, True)
+            except:
+                print(fr'Ошибка выгрузки C:\DB_srv\Virabotka_sbdn.xml')
+                pass
+            # F.write_file_c(r"O:\Журналы и графики\Ведомости для передачи\Virabotka_sbdn.txt",itog_wo_set_nar,'|')
+
+            # CMS.list_calc_tehnologs(F.bdcfg('Naryad'),F.bdcfg('BD_users'),F.bdcfg('db_resxml'),BD_dse) #Отключено жо момента как нач ТО доработает методу управления выработкой( обрабатывается в модуле ТК )
+
+        if t30m.is_due_and_consume():
+            # обновление статусов КПЛ ТЧ
+            # check_and_calc_plan_kpl()
+            try:
+                if CALC_SINCHRONS:
+                    print('\n')
+                    check_and_calc_plan_kpl()
+            except Exception as e:
+                logger.error('Неудачная попытка обновления статусов КПЛ ТЧ', exc_info=e)
+
+            # # обновление материалов 23.09.25
+            # try:
+            #     if CALC_SINCHRONS:
+            #         print('\n')
+            #         nomen_erp.obn_mat_erp_file(db_mater)
+            #     pass
+            # except:
+            #     print(f'Не удачная попытка обновления материалов')
+
+            # обновление выпусков db.kplan releases_from_erp
+            try:
+                if CALC_SINCHRONS:
+                    upload_two_years_docs_releases(True)
+                pass
+            except Exception as e:
+                logger.error(f'Неудачная попытка обновления выпусков', exc_info=e)
+
+        if t2h.is_due_and_consume():
+            # Выставление статусов
+            if CALC_SINCHRONS:
+                try:
+                    sync_prepared_without_zero()
+                except Exception:
+                    logger.exception('Ошибка повторной сверки статусов КПЛ')
+            ## обновление сотрудников
+            try:
+                if CALC_SINCHRONS:
+                    with decorated_log('Синхронизация подразделений / структуры предприятия'):
+                        update_organization_structure()
+                        update_podrazdeleniya()
+                        update_employee_registr_states_from_1c()
+                        update_emploee_to_db_from_1c(True)
+                history_ok = fill_worker_history()
+                professions_ok = fill_professions()
+                if CALC_user_calendar:
+                    with decorated_log('Синхронизация календарей user_calendar'):
+                        user_calendar.main(refresh_employee=bool(history_ok and professions_ok))
+            except Exception as e:
+                logger.error(f'Неудачная попытка обновления сотрудников', exc_info=e)
+
+            try:
+                print('\n')
+                calc_fact_naruads_for_kpl()
+            except Exception as e:
+                logger.error(f'Неудачная попытка обновления Факт нарядов для плана', exc_info=e)
+
+        if t24h.is_due() and current_hour >= 23 and current_hour <= 6: #01.09.25
+            t24h.consume()
+            #============== Обновление данных по КТ ==============
+            update_secrets()
+            # ============================================================
+            try:
+                instance = AutoBreaks()
+                with decorated_log('Приостановка групповых нарядов'):
+                    instance.pause_group_naryads()
+                with decorated_log('Создание перерывов'):
+                    instance.run()
+            except Exception as e:
+                logger.error('Создание перерывов ошибка', exc_info=e)
+
+            ## обновление update_napravl_deyat
+            try:
+                if CALC_SINCHRONS:
+                    update_napravl_deyat()
+            except Exception as e:
+                logger.error('Ошибка при попытке обновить db_kplan.napravl_deyat', exc_info=e)
+
+            ## обновление dolgn_etap
+            try:
+                if CALC_SINCHRONS:
+                    update_dolgn_etap()
+            except Exception as e:
+                logger.error(f'Ошибка при обновлении db_naryad.dolgn_etap', exc_info=e)
+
+            ## обновление видов работ
+            try:
+                if CALC_SINCHRONS:
+                    update_vid_rab_from_1c()
+            except:
+                print(f'Не удачная попытка обновление видов работ')
+
+            # обновление месячного отчета
+            try:
+                if CALC_SINCHRONS:
+                    print('\n')
+                    calc_execute_month_plan()
+                pass
+            except:
+                print(f'Не удачная попытка обновления месячного отчета')
+            check_plan_fact_workforce_tables() #23.09.25
+
+            ## скачивание плана ИТ Б24
+            plan_it_form_b24()
+            try: #28.10.25
+                """Чистка кэша БД"""
+                DbCacheCleaner.clean()
+            except Exception as e:
+                logger.error(f'Ошибка чистки временных таблиц', exc_info=e)
 
     except KeyboardInterrupt:
         logger.info('Перезагрузка...')
