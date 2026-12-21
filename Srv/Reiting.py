@@ -2812,9 +2812,9 @@ while True:
             else:
                 try:
                     from Srv.b24_kt_month import export_month
-                    result = export_month(output_dir=output_dir, annual=True)
-                    logger.info('Реестр КТ Битрикс24: %s, путь %s, срез %s',
-                                result.status, result.path, result.through)
+                    result = export_month(output_dir)
+                    logger.info('Реестр КТ Битрикс24: %s, путь %s, срез %s, строк %s',
+                                result.status, result.path, result.through, result.rows)
                 except Exception as error:
                     logger.warning('Реестр КТ Битрикс24: выгрузка пропущена (%s).', type(error).__name__)
 
