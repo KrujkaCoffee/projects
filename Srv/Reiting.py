@@ -2792,6 +2792,7 @@ while True:
 
         if (
             CFG.app_constants.IS_SERVER
+            and os.environ.get('B24_KT_MONTH_ENABLED') == '1'
             and t24h_b24_kt.is_due_and_consume()
         ):
             output_dir = os.environ.get('B24_KT_MONTH_OUTPUT_DIR')
@@ -2800,7 +2801,7 @@ while True:
             else:
                 try:
                     from Srv.b24_kt_month import export_month
-                    result = export_month(output_dir=output_dir)
+                    result = export_month(output_dir=output_dir, annual=True)
                     logger.info('Реестр КТ Битрикс24: %s, путь %s, срез %s',
                                 result.status, result.path, result.through)
                 except Exception as error:
