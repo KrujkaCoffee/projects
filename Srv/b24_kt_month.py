@@ -561,29 +561,3 @@ def export_month(
     return ExportResult("saved", target, snapshot.through, size, snapshot.rows)
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Выгрузка реестра КТ Битрикс24 за текущий месяц.")
-    parser.add_argument("--annual", action="store_true", help="Обновить месячный лист в книге за год.")
-    parser.add_argument("--format", choices=("json", "ndjson"), help="Формат ответа Битрикс24 (по умолчанию json).")
-    parser.add_argument("--output-dir", type=Path, help="Каталог выгрузки.")
-    args = parser.parse_args()
-    try:
-        result = export_month(output_dir=args.output_dir, annual=args.annual, format_name=args.format)
-    except (ReportError, OSError) as error:
-        print(f"Выгрузка не выполнена. {error}", file=sys.stderr)
-        return 1
-    if result.status == "cooldown":
-        print("Повторный запрос возможен через 15 минут после предыдущей попытки.")
-    elif result.status == "busy":
-        print("Выгрузка уже выполняется.")
-    else:
-        count = f" · Строк {result.rows}" if result.rows is not None else ""
-        print(f"Готово. {result.path} · Данные по {result.through:%d.%m.%Y}{count}")
-    return 0
-
-
-if __name__ == "__main__":
-    if not __package__:
-        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    raise SystemExit(main())
-

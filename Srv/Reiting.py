@@ -2804,7 +2804,6 @@ while True:
 
         if (
             CFG.app_constants.IS_SERVER
-            and os.environ.get('B24_KT_MONTH_ENABLED') == '1'
             and t24h_b24_kt.is_due_and_consume()
         ):
             output_dir = os.environ.get('B24_KT_MONTH_OUTPUT_DIR')
