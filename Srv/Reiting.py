@@ -1572,9 +1572,13 @@ def check_and_calc_plan_kpl():
         знпр.Ref_Key_py, 
         знпр.Дата_отгрузки_ПУ, 
         знпр.Комментарий,
-        пл_оуп.Дата_отгрузки_ПУ as Дата_отгрузки_ПУ_УП
+        EXISTS (
+            SELECT 1
+            FROM пл_оуп
+            WHERE пл_оуп.Пномер_ЗП = знпр.s_num
+              AND пл_оуп.Дата_отгрузки_ПУ IS DISTINCT FROM знпр.Дата_отгрузки_ПУ
+        ) AS Есть_расхождение_даты_отгрузки
     FROM знпр 
-    LEFT JOIN пл_оуп ON пл_оуп.Пномер_ЗП = знпр.s_num
 
         WHERE Статус_поз_ЕРП != "Закрыт" and s_num > 0;""",
                                        rez_dict=True)
@@ -1773,11 +1777,19 @@ def check_and_calc_plan_kpl():
             # CMS.send_info_mk_b24(None,
             #                     msg1 + f"Комментарий\n    было {item['Комментарий']}\n    стало {resp[0]['Комментарий']}" + msg2,
             #                     id_chat)
-        if date_otgr and (date_otgr != item['Дата_отгрузки_ПУ'] or item['Дата_отгрузки_ПУ_УП'] != date_otgr):
+        if not date_otgr:
+            continue
+        date_otgr_changed = date_otgr != item['Дата_отгрузки_ПУ']
+        if date_otgr_changed:
             CSQ.custom_request_c(db_kplan,
-                                 f"""UPDATE знпр SET (Дата_отгрузки_ПУ) = ("{date_otgr}") WHERE s_num = {item['s_num']};""")
+                                 """UPDATE знпр SET Дата_отгрузки_ПУ = ? WHERE s_num = ?;""",
+                                 list_of_lists_c=[[date_otgr, item['s_num']]])
+        if date_otgr_changed or item['Есть_расхождение_даты_отгрузки']:
             CSQ.custom_request_c(db_kplan,
-                                 f"""UPDATE пл_оуп SET (Дата_отгрузки_ПУ) = ("{date_otgr}") WHERE Пномер_ЗП = {item['s_num']};""")
+                                 """UPDATE пл_оуп SET Дата_отгрузки_ПУ = ?
+                                    WHERE Пномер_ЗП = ? AND Дата_отгрузки_ПУ IS DISTINCT FROM ?;""",
+                                 list_of_lists_c=[[date_otgr, item['s_num'], date_otgr]])
+        if date_otgr_changed:
             CMS.send_info_mk_b24(None,
                                  msg1 + f"Дата_отгрузки_ПУ\n    было {item['Дата_отгрузки_ПУ']}\n    стало {date_otgr}" + msg2,
                                  id_chat)
