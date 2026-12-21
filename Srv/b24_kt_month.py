@@ -406,42 +406,21 @@ def _validated_raw_rows(path: Path, month: str, through: date):
     raise ReportError("В выгрузке отсутствует итоговая строка.")
 
 
-def _build_local_workbook(raw: Path, output: Path, month: str, through: date) -> None:
+def _build_local_workbook(raw: Path, output: Path, month: str, through: date, sheet_name: str) -> None:
     try:
         from openpyxl import Workbook
-        from openpyxl.cell import WriteOnlyCell
-        from openpyxl.cell.cell import ERROR_CODES
-        from openpyxl.styles import Font
-        from openpyxl.utils import get_column_letter
     except ImportError:
         raise ReportError("Для сборки XLSX на MES требуется openpyxl.") from None
+    from project_cust_38.excel_report_sheet import write_report_sheet
 
     book = Workbook(write_only=True)
-    sheet = book.create_sheet(f"{month[-2:]} {MONTH_NAMES[int(month[-2:]) - 1]}")
-    sheet.freeze_panes = "A2"
+    sheet = book.create_sheet(sheet_name)
     widths = (20, 23, 16, 48, 32, 54, 28, 64, 46, 22, 18, 38, 22, 24, 45, 22, 22, 24, 48)
-    for index, width in enumerate(widths, 1):
-        sheet.column_dimensions[get_column_letter(index)].width = width
-    header = [WriteOnlyCell(sheet, value=name) for name in HEADERS]
-    for cell in header:
-        cell.font = Font(bold=True)
-    sheet.append(header)
-    count = 0
     try:
         with closing(_validated_raw_rows(raw, month, through)) as rows:
-            for row in rows:
-                count += 1
-                if type(row[1]) in (int, float):
-                    cell = WriteOnlyCell(sheet, value=row[1])
-                    cell.number_format = "dd.mm.yyyy hh:mm:ss"
-                    row[1] = cell
-                for index, value in enumerate(row):
-                    if isinstance(value, str) and (value.startswith("=") or value in ERROR_CODES):
-                        cell = WriteOnlyCell(sheet, value=value)
-                        cell.data_type = "s"
-                        row[index] = cell
-                sheet.append(row)
-        sheet.auto_filter.ref = f"A1:S{count + 1}"
+            write_report_sheet(
+                sheet, HEADERS, rows, widths, streaming=True, literal_text=True, date_column=2,
+            )
         book.save(output)
     finally:
         writer = sheet._writer
@@ -452,15 +431,23 @@ def _build_local_workbook(raw: Path, output: Path, month: str, through: date) ->
             writer.cleanup()
 
 
-def export_month(month: str | None = None, output_dir: str | Path | None = None) -> ExportResult:
+def export_month(
+    month: str | None = None, output_dir: str | Path | None = None, *, annual: bool = False,
+) -> ExportResult:
     current = __current_month()
     month = current if month is None else month
     if month != current:
         raise ReportError(f"Разрешён только текущий месяц по Москве ({current}).")
-    url, token = B24_KT_MONTH_URL, B24_KT_MONTH_TOKEN
+    url = B24_KT_MONTH_URL
+    token = os.environ.get("B24_KT_MONTH_TOKEN") or B24_KT_MONTH_TOKEN
+    if re.fullmatch(r"[a-f0-9]{64}", token) is None:
+        raise ReportError("Требуется B24_KT_MONTH_TOKEN из 64 строчных шестнадцатеричных символов.")
     folder = Path(output_dir or os.environ.get("B24_KT_MONTH_OUTPUT_DIR") or ".").resolve()
     folder.mkdir(parents=True, exist_ok=True)
-    target = folder / f"crm-kt-{month}.xlsx"
+    month_number = month[-2:]
+    month_label = MONTH_NAMES[int(month_number) - 1]
+    sheet_name = f"{month_number}. {month_label}" if annual else f"{month_number} {month_label}"
+    target = folder / (f"Битрикс24_{month[:4]}.xlsx" if annual else f"crm-kt-{month}.xlsx")
     last_attempt = folder / f".b24-kt-{month}.last-attempt"
     try:
         with __local_lock(folder / ".b24-kt-month.lock"):
@@ -477,10 +464,21 @@ def export_month(month: str | None = None, output_dir: str | Path | None = None)
                     through, _, mime = __download(url, token, month, stream)
                 if mime == RAW_MIME:
                     temporary = payload.with_suffix(".xlsx")
-                    _build_local_workbook(payload, temporary, month, through)
+                    _build_local_workbook(payload, temporary, month, through, sheet_name)
+                elif annual:
+                    raise ReportError("Для годового реестра требуется месячный срез NDJSON.")
                 else:
                     temporary = payload
                     _verify_workbook(temporary)
+                if annual and target.exists():
+                    from project_cust_38.excel_year_sheet import merge_year_sheet
+
+                    updated = temporary.with_name("year.xlsx")
+                    try:
+                        merge_year_sheet(target, temporary, updated, sheet_name)
+                    except (ValueError, BadZipFile, ElementTree.ParseError) as error:
+                        raise ReportError(f"Годовая книга не обновлена. {error}") from None
+                    temporary = updated
                 if month != __current_month():
                     raise ReportError("За время выгрузки начался новый месяц по Москве.")
                 size = temporary.stat().st_size
@@ -488,4 +486,29 @@ def export_month(month: str | None = None, output_dir: str | Path | None = None)
     except _Busy:
         return ExportResult("busy", target)
     return ExportResult("saved", target, through, size)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Выгрузка реестра КТ Битрикс24 за текущий месяц.")
+    parser.add_argument("--annual", action="store_true", help="Обновить месячный лист в книге за год.")
+    parser.add_argument("--output-dir", type=Path, help="Каталог выгрузки.")
+    args = parser.parse_args()
+    try:
+        result = export_month(output_dir=args.output_dir, annual=args.annual)
+    except (ReportError, OSError) as error:
+        print(f"Выгрузка не выполнена. {error}", file=sys.stderr)
+        return 1
+    if result.status == "cooldown":
+        print("Повторный запрос возможен через 15 минут после предыдущей попытки.")
+    elif result.status == "busy":
+        print("Выгрузка уже выполняется.")
+    else:
+        print(f"Готово. {result.path} · Данные по {result.through:%d.%m.%Y}")
+    return 0
+
+
+if __name__ == "__main__":
+    if not __package__:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    raise SystemExit(main())
 
