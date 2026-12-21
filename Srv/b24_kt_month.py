@@ -32,9 +32,17 @@ B24_KT_MONTH_URL = "https://bitrix24.kelast.ru/local/kt-monthly/report.php"
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 RAW_MIME = "application/gzip"
 RAW_FORMAT = "crm-kt-ndjson-v1"
+JSON_MIME = "application/json"
+JSON_FORMAT = "crm-kt-json-v1"
+JSON_FIELDS = (
+    "regNumber", "regDateTime", "source", "identifier", "numberAndDate", "nameAndType",
+    "owner", "accessSubjects", "basis", "actionType", "mediaType", "ktMark", "clauseNumber",
+    "confidentialityPeriod", "fileHash", "status", "enteredBy", "verificationMark", "comment",
+)
 MAX_DOWNLOAD_BYTES = 32 * 1024 * 1024
 MAX_WORKBOOK_BYTES = 256 * 1024 * 1024
 MAX_RAW_BYTES = 256 * 1024 * 1024
+MAX_JSON_BYTES = 384 * 1024 * 1024
 MAX_RAW_LINE = 4 * 1024 * 1024
 MAX_ACL_BYTES = 64 * 1024 * 1024
 MAX_ROWS = 200_000
@@ -89,6 +97,16 @@ class ExportResult:
     path: Path
     through: date | None = None
     bytes_written: int = 0
+    rows: int | None = None
+
+
+@dataclass(frozen=True)
+class _Snapshot:
+    through: date
+    size: int
+    digest: str
+    mime: str
+    rows: int | None
 
 
 class __NoRedirect(requests.Session):
@@ -141,10 +159,25 @@ def __header(headers, name: str) -> str:
     return values[0]
 
 
-def __response_metadata(response, month: str) -> tuple[date, int, str, str]:
+def __response_metadata(response, month: str, format_name: str) -> _Snapshot:
     headers = response.raw.headers
-    mime = __header(headers, "Content-Type")
-    print(mime)
+    mime = __header(headers, "Content-Type").split(";", 1)[0].strip().lower()
+    rows = None
+    if format_name == "json":
+        if mime != JSON_MIME:
+            raise ReportError("Битрикс24 не вернул запрошенный JSON.")
+        if (
+            __header(headers, "Content-Encoding").strip().lower() != "gzip"
+            or __header(headers, "X-KT-Format") != JSON_FORMAT
+            or __header(headers, "X-KT-Month") != month
+        ):
+            raise ReportError("Неверное сжатие, версия формата или месяц в ответе JSON.")
+        count = __header(headers, "X-KT-Rows")
+        if re.fullmatch(r"[0-9]{1,6}", count) is None or int(count) > MAX_ROWS:
+            raise ReportError("Недопустимое число строк в заголовке JSON.")
+        rows = int(count)
+    elif mime not in {RAW_MIME, XLSX_MIME}:
+        raise ReportError("Битрикс24 не вернул NDJSON или XLSX.")
     through_value = __header(headers, "X-KT-Through")
     if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", through_value) is None:
         raise ReportError("Некорректная дата среза Битрикс24.")
@@ -160,15 +193,18 @@ def __response_metadata(response, month: str) -> tuple[date, int, str, str]:
     etag = __header(headers, "ETag")
     if re.fullmatch(r'"[a-f0-9]{64}"', etag) is None:
         raise ReportError("Битрикс24 вернул некорректный ETag.")
-    return through, int(size_value), etag[1:-1], mime
+    return _Snapshot(through, int(size_value), etag[1:-1], mime, rows)
 
 
-def __download(url: str, token: str, month: str, stream) -> tuple[date, int, str]:
+def __download(url: str, token: str, month: str, stream, format_name: str) -> _Snapshot:
     def bearer_auth(request):
         request.headers["Authorization"] = f"Bearer {token}"
         return request
 
-    headers = {"Accept": RAW_MIME, "Accept-Encoding": "identity"}
+    headers = (
+        {"Accept": JSON_MIME, "Accept-Encoding": "gzip"} if format_name == "json"
+        else {"Accept": RAW_MIME, "Accept-Encoding": "identity"}
+    )
     deadline = time.monotonic() + DOWNLOAD_TIMEOUT
     try:
         with __NoRedirect() as session, session.get(
@@ -177,14 +213,14 @@ def __download(url: str, token: str, month: str, stream) -> tuple[date, int, str
         ) as response:
             if response.status_code != 200:
                 raise ReportError(f"Битрикс24 отказал в выгрузке, HTTP {response.status_code}.")
-            through, expected_size, expected_digest, mime = __response_metadata(response, month)
+            snapshot = __response_metadata(response, month, format_name)
             digest = hashlib.sha256()
             written = 0
             read_chunk = getattr(response.raw, "read1", response.raw.read)
-            while written < expected_size:
+            while written < snapshot.size:
                 if time.monotonic() >= deadline:
                     raise ReportError("Истекло время скачивания отчёта Битрикс24.")
-                chunk = read_chunk(min(64 * 1024, expected_size - written), decode_content=False)
+                chunk = read_chunk(min(64 * 1024, snapshot.size - written), decode_content=False)
                 if not chunk:
                     break
                 written += len(chunk)
@@ -194,11 +230,11 @@ def __download(url: str, token: str, month: str, stream) -> tuple[date, int, str
                 raise ReportError("Истекло время скачивания отчёта Битрикс24.")
     except (requests.RequestException, Urllib3Error):
         raise ReportError("Не удалось получить выгрузку Битрикс24 за один HTTPS-запрос.") from None
-    if written != expected_size:
+    if written != snapshot.size:
         raise ReportError("Получен неполный файл выгрузки.")
-    if not hmac.compare_digest(digest.hexdigest(), expected_digest):
+    if not hmac.compare_digest(digest.hexdigest(), snapshot.digest):
         raise ReportError("Не совпала контрольная сумма выгрузки.")
-    return through, written, mime
+    return snapshot
 
 
 def _metadata_part(book: ZipFile, name: str):
@@ -342,10 +378,9 @@ def _cell_text_size(value: str) -> tuple[int, int]:
     return byte_count, xml_bytes
 
 
-def _validated_raw_rows(path: Path, month: str, through: date):
-    acl: dict[int, tuple[str, int]] = {}
+def _ndjson_rows(path: Path, month: str, through: date):
+    acl: dict[int, str] = {}
     acl_bytes = row_count = 0
-    remaining_xml = MAX_LOCAL_XML_BYTES
     eof = object()
     with closing(_read_raw_records(path)) as records:
         if next(records, None) != {"format": RAW_FORMAT, "month": month, "headers": list(HEADERS)}:
@@ -355,11 +390,10 @@ def _validated_raw_rows(path: Path, month: str, through: date):
                 index, value = record["acl"], record["value"]
                 if type(index) is not int or index != len(acl) + 1 or index > MAX_ROWS or not isinstance(value, str):
                     raise ReportError("Некорректная запись справочника субъектов доступа.")
-                text_bytes, xml_bytes = _cell_text_size(value)
-                acl_bytes += text_bytes
+                acl_bytes += _cell_text_size(value)[0]
                 if acl_bytes > MAX_ACL_BYTES:
                     raise ReportError("Справочник субъектов доступа превышает лимит.")
-                acl[index] = value, xml_bytes
+                acl[index] = value
                 continue
             if isinstance(record, dict) and record.keys() == {"rows", "through"}:
                 if (
@@ -372,41 +406,73 @@ def _validated_raw_rows(path: Path, month: str, through: date):
                 return
             if not isinstance(record, list) or len(record) != len(HEADERS):
                 raise ReportError("Строка реестра должна содержать 19 граф.")
-            if row_count == MAX_ROWS:
-                raise ReportError("Превышен лимит строк в месячном реестре.")
             row_count += 1
-            remaining_xml -= 160 * (len(HEADERS) + 1)
-            for index, value in enumerate(record):
-                if index == 7 and isinstance(value, dict) and value.keys() == {"acl"}:
-                    ref = value["acl"]
-                    if type(ref) is not int or ref not in acl:
-                        raise ReportError("Не найдена ссылка на субъектов доступа в справочнике.")
-                    record[index], xml_bytes = acl[ref]
-                    remaining_xml -= xml_bytes
-                elif isinstance(value, str):
-                    remaining_xml -= _cell_text_size(value)[1]
-                elif value is not None:
-                    try:
-                        valid = type(value) in (int, float) and math.isfinite(value)
-                    except OverflowError:
-                        valid = False
-                    if not valid:
-                        raise ReportError("В строке реестра есть недопустимое значение.")
-            if remaining_xml < 0:
-                raise ReportError("Месячный лист превышает локальный лимит размера Excel.")
-            note = record[18]
-            stamp = EVENT_DATE.search(note) if isinstance(note, str) else None
-            try:
-                event_day = datetime.strptime(stamp[1], "%d.%m.%Y %H:%M:%S").date() if stamp else None
-            except ValueError:
-                event_day = None
-            if event_day is None or event_day.strftime("%Y-%m") != month or event_day > through:
-                raise ReportError("Дата выгрузки в строке вне периода месячного среза.")
+            subjects = record[7]
+            if isinstance(subjects, dict) and subjects.keys() == {"acl"}:
+                ref = subjects["acl"]
+                if type(ref) is not int or ref not in acl:
+                    raise ReportError("Не найдена ссылка на субъектов доступа в справочнике.")
+                record[7] = acl[ref]
             yield record
     raise ReportError("В выгрузке отсутствует итоговая строка.")
 
 
-def _build_local_workbook(raw: Path, output: Path, month: str, through: date, sheet_name: str) -> None:
+def _json_rows(path: Path, month: str, snapshot: _Snapshot):
+    from Srv.kt_json_stream import JsonSnapshot
+
+    fields = set(JSON_FIELDS)
+    count = 0
+    try:
+        with gzip.open(path, "rb") as stream:
+            data = JsonSnapshot(stream, max_bytes=MAX_JSON_BYTES, max_value_bytes=MAX_RAW_LINE)
+            for count, record in enumerate(data.rows(), 1):
+                if snapshot.rows is None or count > snapshot.rows:
+                    raise ReportError("Число строк JSON превышает заявленное в ответе.")
+                if not isinstance(record, dict) or record.keys() != fields:
+                    raise ReportError("Запись JSON должна содержать 19 ожидаемых полей реестра.")
+                yield [record[name] for name in JSON_FIELDS]
+    except (gzip.BadGzipFile, EOFError, ZlibError):
+        raise ReportError("Повреждён gzip-файл реестра.") from None
+    except (ValueError, RecursionError):
+        raise ReportError("Некорректный JSON или превышен лимит размера среза.") from None
+    expected = {
+        "format": JSON_FORMAT, "month": month, "headers": dict(zip(JSON_FIELDS, HEADERS)),
+        "rows": count, "through": snapshot.through.isoformat(),
+    }
+    if snapshot.rows != count or type(data.metadata.get("rows")) is not int or data.metadata != expected:
+        raise ReportError("Месяц, дата среза, 19 заголовков или число строк JSON не совпали с ожиданием.")
+
+
+def _validated_rows(rows, month: str, through: date):
+    remaining_xml = MAX_LOCAL_XML_BYTES
+    for row_number, row in enumerate(rows, 1):
+        if row_number > MAX_ROWS:
+            raise ReportError("Превышен лимит строк в месячном реестре.")
+        remaining_xml -= 160 * (len(HEADERS) + 1)
+        for value in row:
+            if isinstance(value, str):
+                remaining_xml -= _cell_text_size(value)[1]
+            elif value is not None:
+                try:
+                    valid = type(value) in (int, float) and math.isfinite(value)
+                except OverflowError:
+                    valid = False
+                if not valid:
+                    raise ReportError("В строке реестра есть недопустимое значение.")
+        if remaining_xml < 0:
+            raise ReportError("Месячный лист превышает локальный лимит размера Excel.")
+        note = row[18]
+        stamp = EVENT_DATE.search(note) if isinstance(note, str) else None
+        try:
+            event_day = datetime.strptime(stamp[1], "%d.%m.%Y %H:%M:%S").date() if stamp else None
+        except ValueError:
+            event_day = None
+        if event_day is None or event_day.strftime("%Y-%m") != month or event_day > through:
+            raise ReportError("Дата выгрузки в строке вне периода месячного среза.")
+        yield row
+
+
+def _build_local_workbook(raw: Path, output: Path, month: str, snapshot: _Snapshot, sheet_name: str) -> None:
     try:
         from openpyxl import Workbook
     except ImportError:
@@ -416,10 +482,13 @@ def _build_local_workbook(raw: Path, output: Path, month: str, through: date, sh
     book = Workbook(write_only=True)
     sheet = book.create_sheet(sheet_name)
     widths = (20, 23, 16, 48, 32, 54, 28, 64, 46, 22, 18, 38, 22, 24, 45, 22, 22, 24, 48)
+    rows = (_json_rows(raw, month, snapshot) if snapshot.mime == JSON_MIME
+            else _ndjson_rows(raw, month, snapshot.through))
     try:
-        with closing(_validated_raw_rows(raw, month, through)) as rows:
+        with closing(rows):
             write_report_sheet(
-                sheet, HEADERS, rows, widths, streaming=True, literal_text=True, date_column=2,
+                sheet, HEADERS, _validated_rows(rows, month, snapshot.through), widths,
+                streaming=True, literal_text=True, date_column=2,
             )
         book.save(output)
     finally:
@@ -432,12 +501,16 @@ def _build_local_workbook(raw: Path, output: Path, month: str, through: date, sh
 
 
 def export_month(
-    month: str | None = None, output_dir: str | Path | None = None, *, annual: bool = False,
+    month: str | None = None, output_dir: str | Path | None = None, *,
+    annual: bool = False, format_name: str | None = None,
 ) -> ExportResult:
     current = __current_month()
     month = current if month is None else month
     if month != current:
         raise ReportError(f"Разрешён только текущий месяц по Москве ({current}).")
+    format_name = format_name or os.environ.get("B24_KT_MONTH_FORMAT") or "json"
+    if format_name not in {"json", "ndjson"}:
+        raise ReportError("Допустимые форматы Битрикс24: json или ndjson.")
     url = B24_KT_MONTH_URL
     token = os.environ.get("B24_KT_MONTH_TOKEN") or B24_KT_MONTH_TOKEN
     if re.fullmatch(r"[a-f0-9]{64}", token) is None:
@@ -461,12 +534,12 @@ def export_month(
             with tempfile.TemporaryDirectory(prefix=".b24-kt-", dir=folder) as directory:
                 payload = Path(directory) / "download"
                 with payload.open("wb") as stream:
-                    through, _, mime = __download(url, token, month, stream)
-                if mime == RAW_MIME:
+                    snapshot = __download(url, token, month, stream, format_name)
+                if snapshot.mime in {JSON_MIME, RAW_MIME}:
                     temporary = payload.with_suffix(".xlsx")
-                    _build_local_workbook(payload, temporary, month, through, sheet_name)
+                    _build_local_workbook(payload, temporary, month, snapshot, sheet_name)
                 elif annual:
-                    raise ReportError("Для годового реестра требуется месячный срез NDJSON.")
+                    raise ReportError("Для годового реестра требуется месячный срез JSON или NDJSON.")
                 else:
                     temporary = payload
                     _verify_workbook(temporary)
@@ -485,16 +558,17 @@ def export_month(
                 os.replace(temporary, target)
     except _Busy:
         return ExportResult("busy", target)
-    return ExportResult("saved", target, through, size)
+    return ExportResult("saved", target, snapshot.through, size, snapshot.rows)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Выгрузка реестра КТ Битрикс24 за текущий месяц.")
     parser.add_argument("--annual", action="store_true", help="Обновить месячный лист в книге за год.")
+    parser.add_argument("--format", choices=("json", "ndjson"), help="Формат ответа Битрикс24 (по умолчанию json).")
     parser.add_argument("--output-dir", type=Path, help="Каталог выгрузки.")
     args = parser.parse_args()
     try:
-        result = export_month(output_dir=args.output_dir, annual=args.annual)
+        result = export_month(output_dir=args.output_dir, annual=args.annual, format_name=args.format)
     except (ReportError, OSError) as error:
         print(f"Выгрузка не выполнена. {error}", file=sys.stderr)
         return 1
@@ -503,7 +577,8 @@ def main() -> int:
     elif result.status == "busy":
         print("Выгрузка уже выполняется.")
     else:
-        print(f"Готово. {result.path} · Данные по {result.through:%d.%m.%Y}")
+        count = f" · Строк {result.rows}" if result.rows is not None else ""
+        print(f"Готово. {result.path} · Данные по {result.through:%d.%m.%Y}{count}")
     return 0
 
 
