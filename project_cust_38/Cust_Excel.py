@@ -5,8 +5,10 @@ import math
 import os
 import re
 from builtins import range
+from contextlib import suppress
 from datetime import datetime
 from functools import cache, wraps
+from itertools import chain
 from pathlib import Path
 from shutil import copyfileobj
 from typing import Generator, Iterable, Any
@@ -982,13 +984,50 @@ def write_report_sheet(
         sheet.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{last_row}"
 
 
+_STREAM_SHEET_XML_LIMIT = 1024 * 1024 * 1024
+
+
+def _validated_stream_rows(rows, column_count):
+    remaining = _STREAM_SHEET_XML_LIMIT
+    for row in rows:
+        remaining -= 160 * (column_count + 1)
+        for value in row:
+            if isinstance(value, str):
+                try:
+                    if (
+                        len(value.encode("utf-16-le")) > 2 * 32767
+                        or _EXCEL_ILLEGAL_CHARS_RE.search(value)
+                        or "\ufffe" in value
+                        or "\uffff" in value
+                    ):
+                        raise ValueError("Выгрузка содержит текст вне допустимых пределов Excel.")
+                    remaining -= len(value.encode("utf-8"))
+                except UnicodeError:
+                    raise ValueError("Выгрузка содержит неподдерживаемые символы Unicode.") from None
+                remaining -= 4 * (value.count("&") + value.count("\r"))
+                remaining -= 3 * (value.count("<") + value.count(">"))
+            elif value is not None:
+                try:
+                    valid = type(value) in (int, float) and math.isfinite(value)
+                except OverflowError:
+                    valid = False
+                if not valid:
+                    raise ValueError("В строке реестра есть недопустимое значение.")
+        if remaining < 0:
+            raise ValueError("Месячный лист превышает локальный лимит размера Excel.")
+        yield row
+
+
 def write_sheet_to_book(
-    rows: list[dict],
-    file_path: str,
+    rows: Iterable[dict],
+    file_path: str | Path,
     sheet_name: str,
     aliases: dict[str, str] | None = None,
     widths: dict[str, int] | None = None,
-) -> str:
+    *,
+    streaming: bool = False,
+    date_column: str | None = None,
+) -> str | Path:
     """
     Записывает строки в лист Excel-книги через openpyxl.
 
@@ -1011,11 +1050,41 @@ def write_sheet_to_book(
     """
     # --- Алиасы и порядок колонок ---
     if aliases is None:
-        first = rows[0] if rows else {}
-        aliases = {k: k for k in first.keys()}
+        row_iterator = iter(rows)
+        try:
+            first = next(row_iterator)
+        except StopIteration:
+            aliases = {}
+        else:
+            aliases = {key: key for key in first}
+            rows = chain((first,), row_iterator)
 
     visible_keys = [k for k, a in aliases.items() if not str(a).startswith("_")]
     headers = [aliases[k] for k in visible_keys]
+    report_rows = (tuple(row.get(key, "") for key in visible_keys) for row in rows)
+    report_widths = ((widths or {}).get(key) for key in visible_keys)
+
+    if streaming:
+        if os.path.exists(file_path):
+            raise ValueError("Для потоковой записи укажите новый файл XLSX.")
+        book = Workbook(write_only=True)
+        sheet = book.create_sheet(title=sheet_name[:31])
+        date_index = visible_keys.index(date_column) + 1 if date_column in visible_keys else None
+        try:
+            write_report_sheet(
+                sheet, headers, _validated_stream_rows(report_rows, len(headers)), report_widths,
+                streaming=True, literal_text=True, date_column=date_index,
+            )
+            os.makedirs(os.path.dirname(file_path) or ".", exist_ok=True)
+            book.save(file_path)
+        finally:
+            writer = sheet._writer
+            if writer is not None and Path(writer.out).exists():
+                if not sheet.closed:
+                    with suppress(Exception):
+                        sheet.close()
+                writer.cleanup()
+        return file_path
 
     # --- Открыть или создать книгу ---
     if os.path.exists(file_path):
@@ -1032,8 +1101,6 @@ def write_sheet_to_book(
     else:
         ws = wb.create_sheet(title=sheet_name[:31])
 
-    report_rows = (tuple(row.get(key, "") for key in visible_keys) for row in rows)
-    report_widths = ((widths or {}).get(key) for key in visible_keys)
     write_report_sheet(ws, headers, report_rows, report_widths)
 
     # --- Убрать временный лист ---
