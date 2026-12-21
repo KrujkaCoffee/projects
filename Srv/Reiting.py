@@ -2591,31 +2591,39 @@ except Exception as e:
 #             raise RuntimeError("Не удалось обновить требуемую дату КД")
 
 
+KT_REPORT_PATH = "O://ОБЩАЯ//Обмен//Реестр сведений КТ"
+KT_REPORT_CHAT_ID = 112572
+
+
+def gen_save_send(CHAT_ID, NAME_MAINTAIN,fnc_generate:Callable[[],list[str]|None]):
+    EMO_SUCCESS = CMS.CEMOJ.СтатусыПроизводства.running
+    EMO_ERROR = CMS.CEMOJ.СтатусыПроизводства.stopped
+    msg = None
+    try:
+        base_msg = [f'{EMO_SUCCESS} {NAME_MAINTAIN} на {F.now("%d.%m.%Y")} обновлен']
+        msg_details = fnc_generate()
+        if msg_details is not None:
+            base_msg.extend(msg_details)
+            msg = '\n'.join(base_msg)
+    except Exception as e:
+        msg = f'{EMO_ERROR} Ошибка обновления {NAME_MAINTAIN} на {F.now("%d.%m.%Y")}'
+        logger.error(msg, exc_info=e)
+    finally:
+        if msg is not None:
+            sender = CB24.B24Sender()
+            if not sender.send_msg_by_chat_id(CHAT_ID, msg):
+                logger.warning('Не удалось отправить уведомление об обновлении %s', NAME_MAINTAIN)
+
+
 def update_secrets(debug: bool = False):
     if CFG.app_constants.IS_SERVER:
         debug = False
-    CHAT_ID = 112572 if not debug else 90445
-    PUT_KT = "O://ОБЩАЯ//Обмен//Реестр сведений КТ"
+    CHAT_ID = KT_REPORT_CHAT_ID if not debug else 90445
+    PUT_KT = KT_REPORT_PATH
     if debug:
         if USRCNF.Config.user_config.User.login == 'a.belyakov':
             PUT_KT = "C://Users//a.belyakov//Work folders//Desktop//временная"
-    EMO_SUCCESS = CMS.CEMOJ.СтатусыПроизводства.running
-    EMO_ERROR = CMS.CEMOJ.СтатусыПроизводства.stopped
     NAME_MAINTAIN = '' # что за обработка
-
-    def gen_save_send(NAME_MAINTAIN,fnc_generate:Callable[[],list[str]]):
-        msg = ''
-        try:
-            base_msg = [f'{EMO_SUCCESS} {NAME_MAINTAIN} на {F.now("%d.%m.%Y")} обновлен']
-            msg_details = fnc_generate()
-            base_msg.extend(msg_details)
-            msg = '\n'.join(base_msg)
-        except Exception as e:
-            msg = f'{EMO_ERROR} Ошибка обновления {NAME_MAINTAIN} на {F.now("%d.%m.%Y")}'
-            logger.error(msg, exc_info=e)
-        finally:
-            sender = CB24.B24Sender()
-            sender.send_msg_by_chat_id(CHAT_ID, msg)
 
     # ================== Реестр документов ====================
     NAME_MAINTAIN = 'Реестр документов КТ'
@@ -2630,7 +2638,7 @@ def update_secrets(debug: bool = False):
             info_save_rows.append(result_save)
         return info_save_rows
 
-    gen_save_send(NAME_MAINTAIN, fnc_gen_register)
+    gen_save_send(CHAT_ID, NAME_MAINTAIN, fnc_gen_register)
     # ================== Журнал доступа ====================
     NAME_MAINTAIN = 'Журнал доступа КТ'
     def fnc_gen_access_log():
@@ -2641,7 +2649,19 @@ def update_secrets(debug: bool = False):
                                               dict_headers)
         return [book_info]
 
-    gen_save_send(NAME_MAINTAIN,fnc_gen_access_log)
+    gen_save_send(CHAT_ID, NAME_MAINTAIN,fnc_gen_access_log)
+
+def update_secrets_b24():
+    def fnc_gen_register():
+        from b24_kt_month import export_month
+        result = export_month(KT_REPORT_PATH)
+        logger.info('Реестр КТ Битрикс24: %s, путь %s, срез %s, строк %s',
+                    result.status, result.path, result.through, result.rows)
+        if result.status == 'saved':
+            return [f'→ {result.path.name}, строк {result.rows}, данные по {result.through:%d.%m.%Y}']
+        return None
+
+    gen_save_send(KT_REPORT_CHAT_ID, 'Реестр выгрузок КТ Битрикс24', fnc_gen_register)
 
 
 data = F.now()
@@ -2806,14 +2826,7 @@ while True:
             CFG.app_constants.IS_SERVER
             and t24h_b24_kt.is_due_and_consume()
         ):
-            output_dir = 'O://ОБЩАЯ//Обмен//Реестр сведений КТ"'
-            try:
-                from b24_kt_month import export_month
-                result = export_month(output_dir)
-                logger.info('Реестр КТ Битрикс24: %s, путь %s, срез %s, строк %s',
-                            result.status, result.path, result.through, result.rows)
-            except Exception as error:
-                logger.warning('Реестр КТ Битрикс24: выгрузка пропущена (%s).', type(error).__name__)
+            update_secrets_b24()
 
         if t10m.is_due_and_consume():
             print(f'#==={F.now()}====#')
