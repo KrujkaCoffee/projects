@@ -10,6 +10,7 @@ import hmac
 import os
 from pathlib import Path
 import re
+import shutil
 import tempfile
 import time
 from zlib import error as ZlibError
@@ -241,7 +242,7 @@ def export_month(output_dir: str | Path) -> ExportResult:
     month = __current_month()
     mark_folder = Path(tempfile.gettempdir())
 
-    token = os.environ.get("B24_KT_MONTH_TOKEN", "a16a1db3be4c90c0b1980753b12f760206956a49ce879a8e6bde5b2644e333ab")
+    token = os.environ.get("B24_KT_MONTH_TOKEN", "")
     if re.fullmatch(r"[a-f0-9]{64}", token) is None:
         raise ReportError("Требуется B24_KT_MONTH_TOKEN из 64 строчных шестнадцатеричных символов.")
     folder = Path(output_dir)
@@ -260,7 +261,11 @@ def export_month(output_dir: str | Path) -> ExportResult:
             if age < COOLDOWN_SECONDS:
                 return ExportResult("cooldown", target)
             last_attempt.touch()
-            with tempfile.TemporaryDirectory(prefix=".b24-kt-", dir=mark_folder) as directory:
+            folder.mkdir(parents=True, exist_ok=True)
+            with (
+                tempfile.TemporaryDirectory(prefix=".b24-kt-", dir=mark_folder) as directory,
+                tempfile.TemporaryDirectory(prefix=".b24-kt-", dir=folder) as publish_dir,
+            ):
                 payload = Path(directory) / "download.json.gz"
                 with payload.open("wb") as stream:
                     snapshot = __download(token, month, stream)
@@ -277,9 +282,11 @@ def export_month(output_dir: str | Path) -> ExportResult:
                         temporary = updated
                 except ValueError as error:
                     raise ReportError(f"Годовая книга не обновлена. {error}") from None
+                staged = Path(publish_dir) / target.name
+                shutil.copyfile(temporary, staged)
                 if month != __current_month():
                     raise ReportError("За время выгрузки начался новый месяц")
-                os.replace(temporary, target)
+                os.replace(staged, target)
     except _Busy:
         return ExportResult("busy", target)
     return ExportResult("saved", target, snapshot.through, snapshot.rows)
