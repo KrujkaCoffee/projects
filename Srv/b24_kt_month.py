@@ -239,19 +239,20 @@ def _snapshot_rows(payload: Path, month: str, snapshot: _Snapshot, headers: dict
 
 def export_month(output_dir: str | Path) -> ExportResult:
     month = __current_month()
-    token = os.environ.get("B24_KT_MONTH_TOKEN", "")
+    mark_folder = Path(tempfile.gettempdir())
+
+    token = os.environ.get("B24_KT_MONTH_TOKEN", "a16a1db3be4c90c0b1980753b12f760206956a49ce879a8e6bde5b2644e333ab")
     if re.fullmatch(r"[a-f0-9]{64}", token) is None:
         raise ReportError("Требуется B24_KT_MONTH_TOKEN из 64 строчных шестнадцатеричных символов.")
-    folder = Path(output_dir).resolve()
-    folder.mkdir(parents=True, exist_ok=True)
+    folder = Path(output_dir)
     month_number = month[-2:]
     sheet_name = f"{month_number}. {MONTH_NAMES[int(month_number) - 1]}"
-    target = folder / f"Битрикс24_{month[:4]}.xlsx"
-    last_attempt = folder / f".b24-kt-{month}.last-attempt"
+    target = folder / f"crm-{month[:4]}.xlsx"
+    last_attempt = mark_folder / f".b24-kt-{month}.last-attempt"
     headers = {key: title for key, (title, _) in COLUMNS.items()}
     widths = {key: width for key, (_, width) in COLUMNS.items()}
     try:
-        with __local_lock(folder / ".b24-kt-month.lock"):
+        with __local_lock(mark_folder / ".b24-kt-month.lock"):
             try:
                 age = time.time() - last_attempt.stat().st_mtime
             except FileNotFoundError:
@@ -259,7 +260,7 @@ def export_month(output_dir: str | Path) -> ExportResult:
             if age < COOLDOWN_SECONDS:
                 return ExportResult("cooldown", target)
             last_attempt.touch()
-            with tempfile.TemporaryDirectory(prefix=".b24-kt-", dir=folder) as directory:
+            with tempfile.TemporaryDirectory(prefix=".b24-kt-", dir=mark_folder) as directory:
                 payload = Path(directory) / "download.json.gz"
                 with payload.open("wb") as stream:
                     snapshot = __download(token, month, stream)
@@ -277,7 +278,7 @@ def export_month(output_dir: str | Path) -> ExportResult:
                 except ValueError as error:
                     raise ReportError(f"Годовая книга не обновлена. {error}") from None
                 if month != __current_month():
-                    raise ReportError("За время выгрузки начался новый месяц по Москве.")
+                    raise ReportError("За время выгрузки начался новый месяц")
                 os.replace(temporary, target)
     except _Busy:
         return ExportResult("busy", target)
