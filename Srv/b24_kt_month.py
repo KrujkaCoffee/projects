@@ -247,7 +247,8 @@ def export_month(output_dir: str | Path) -> ExportResult:
         raise ReportError("Требуется B24_KT_MONTH_TOKEN из 64 строчных шестнадцатеричных символов.")
     folder = Path(output_dir)
     month_number = month[-2:]
-    sheet_name = f"{month_number}. {MONTH_NAMES[int(month_number) - 1]}"
+    month_name = MONTH_NAMES[int(month_number) - 1]
+    sheet_name = f"{month_number}. {month_name}"
     target = folder / f"crm-{month[:4]}.xlsx"
     last_attempt = mark_folder / f".b24-kt-{month}.last-attempt"
     headers = {key: title for key, (title, _) in COLUMNS.items()}
@@ -278,7 +279,10 @@ def export_month(output_dir: str | Path) -> ExportResult:
                         )
                     if target.exists():
                         updated = temporary.with_name("year.xlsx")
-                        Cust_Excel.merge_year_sheet(target, temporary, updated, sheet_name)
+                        Cust_Excel.merge_workbook_sheet(
+                            target, temporary, updated, sheet_name,
+                            target_aliases=(f"{month_number} {month_name}",),
+                        )
                         temporary = updated
                 except ValueError as error:
                     raise ReportError(f"Годовая книга не обновлена. {error}") from None

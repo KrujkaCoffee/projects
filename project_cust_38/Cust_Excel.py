@@ -4,15 +4,19 @@ import json
 import math
 import os
 import re
+import tempfile
 from builtins import range
 from contextlib import suppress
 from datetime import datetime
 from functools import cache, wraps
+from io import BytesIO
 from itertools import chain
 from pathlib import Path
 from shutil import copyfileobj
 from typing import Generator, Iterable, Any
 from xml.etree import ElementTree as ET
+from xml.parsers import expat
+from xml.sax.saxutils import escape, quoteattr
 from zipfile import BadZipFile, ZIP64_LIMIT, ZIP_DEFLATED, ZipFile
 
 import openpyxl as xlo
@@ -1121,6 +1125,7 @@ WORKBOOK = "xl/workbook.xml"
 RELATIONSHIPS = "xl/_rels/workbook.xml.rels"
 CONTENT_TYPES = "[Content_Types].xml"
 STYLES = "xl/styles.xml"
+SHARED_STRINGS = "xl/sharedStrings.xml"
 WORKBOOK_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 OFFICE_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 PACKAGE_REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
@@ -1129,6 +1134,7 @@ REL_ID = "{" + OFFICE_REL + "}id"
 WORKSHEET_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"
 FILTER_NAME = "_xlnm._FilterDatabase"
 METADATA_LIMIT = 4 * 1024 * 1024
+SHARED_STRINGS_LIMIT = 32 * 1024 * 1024
 COPY_BUFFER = 1024 * 1024
 
 
@@ -1140,6 +1146,31 @@ def _read_metadata(book: ZipFile, path: str) -> bytes:
 
 def _xml_metadata(book: ZipFile, path: str) -> ET.Element:
     return ET.fromstring(_read_metadata(book, path))
+
+
+def _metadata_xml(book: ZipFile, part: str, element: ET.Element) -> bytes:
+    data = ET.tostring(element, encoding="utf-8")
+    declared = dict(value for _, value in ET.iterparse(BytesIO(data), events=("start-ns",)))
+    original = _read_metadata(book, part)
+    prefixes = {}
+    for _, (prefix, uri) in ET.iterparse(BytesIO(original), events=("start-ns",)):
+        if not prefix:
+            continue
+        if prefix in prefixes and prefixes[prefix] != uri:
+            raise ValueError(f"В части XLSX переопределён префикс XML {prefix}.")
+        prefixes[prefix] = uri
+    attributes = []
+    for prefix, uri in prefixes.items():
+        if prefix not in declared:
+            attributes.append(f" xmlns:{prefix}={quoteattr(uri)}")
+        elif declared[prefix] != uri:
+            raise ValueError(f"Не удалось сохранить префикс XML {prefix} в части XLSX.")
+    if attributes:
+        end = re.match(rb"<[^ />]+", data).end()
+        data = data[:end] + "".join(attributes).encode("utf-8") + data[end:]
+    if len(data) > METADATA_LIMIT:
+        raise ValueError(f"Служебная часть результата XLSX слишком велика: {part}.")
+    return data
 
 
 def _worksheet_path(book: ZipFile, sheet: ET.Element, relations: ET.Element) -> str:
@@ -1198,12 +1229,14 @@ def _add_sheet(
     return part
 
 
-def _update_filter(workbook: ET.Element, incoming: ET.Element, sheet_index: int) -> None:
-    incoming_filters = incoming.findall(
-        f"{WORKBOOK_NS}definedNames/{WORKBOOK_NS}definedName[@name='{FILTER_NAME}']"
-    )
-    if len(incoming_filters) > 1 or any(entry.get("localSheetId") != "0" for entry in incoming_filters):
-        raise ValueError("В месячной книге обнаружено неоднозначное описание автофильтра.")
+def _update_filter(workbook, incoming, source_index, sheet_index, source_name, target_name):
+    incoming_filters = [
+        entry for entry in incoming.findall(
+            f"{WORKBOOK_NS}definedNames/{WORKBOOK_NS}definedName[@name='{FILTER_NAME}']"
+        ) if entry.get("localSheetId") == str(source_index)
+    ]
+    if len(incoming_filters) > 1:
+        raise ValueError("В исходной книге обнаружено неоднозначное описание автофильтра.")
 
     defined = workbook.find(WORKBOOK_NS + "definedNames")
     if defined is None:
@@ -1220,6 +1253,11 @@ def _update_filter(workbook: ET.Element, incoming: ET.Element, sheet_index: int)
     if incoming_filters:
         entry = copy.deepcopy(incoming_filters[0])
         entry.set("localSheetId", str(sheet_index))
+        qualifier, separator, area = (entry.text or "").rpartition("!")
+        quoted_source = "'" + source_name.replace("'", "''") + "'"
+        if not separator or qualifier not in {source_name, quoted_source} or not area:
+            raise ValueError("Некорректная ссылка на автофильтр исходного листа.")
+        entry.text = "'" + target_name.replace("'", "''") + "'!" + area
         defined.append(entry)
 
 
@@ -1230,10 +1268,350 @@ def _copy_part(source: ZipFile, source_part: str, target: ZipFile, target_part: 
         copyfileobj(src, dst, length=COPY_BUFFER)
 
 
-def merge_year_sheet(current: Path, incoming: Path, output: Path, sheet_name: str) -> None:
+def _find_sheet(sheets, names):
+    wanted = {name.casefold() for name in names}
+    matches = [
+        (index, sheet) for index, sheet in enumerate(sheets)
+        if sheet.get("name", "").casefold() in wanted
+    ]
+    if len(matches) > 1:
+        raise ValueError("В книге найдено несколько подходящих листов.")
+    return matches[0] if matches else (len(sheets), None)
+
+
+def _shared_strings(book: ZipFile) -> tuple[ET.Element, ...]:
+    if SHARED_STRINGS not in book.namelist():
+        return ()
+    if book.getinfo(SHARED_STRINGS).file_size > SHARED_STRINGS_LIMIT:
+        raise ValueError("Таблица общих строк исходной книги слишком велика.")
+    table = ET.fromstring(book.read(SHARED_STRINGS))
+    if table.tag != WORKBOOK_NS + "sst":
+        raise ValueError("Некорректная таблица общих строк исходной книги.")
+    return tuple(table.findall(WORKBOOK_NS + "si"))
+
+
+_STYLE_SECTION_ORDER = (
+    "numFmts", "fonts", "fills", "borders", "cellStyleXfs", "cellXfs",
+    "cellStyles", "dxfs", "tableStyles", "colors", "extLst",
+)
+
+
+def _sheet_style_key(node):
+    return (
+        node.tag, tuple(sorted(node.attrib.items())), node.text if (node.text or "").strip() else "",
+        tuple(_sheet_style_key(child) for child in node),
+    )
+
+
+def _sheet_style_section(styles, section, item):
+    sections = styles.findall(WORKBOOK_NS + section)
+    if len(sections) > 1:
+        raise ValueError(f"В таблице стилей XLSX повторяется раздел {section}.")
+    if not sections:
+        return None, []
+    parent = sections[0]
+    entries = list(parent)
+    if any(entry.tag != WORKBOOK_NS + item for entry in entries):
+        raise ValueError(f"В таблице стилей XLSX не распознан элемент раздела {section}.")
+    return parent, entries
+
+
+def _append_sheet_styles(styles, section, parent, entries, added):
+    if not added:
+        return
+    if parent is None:
+        parent = ET.Element(WORKBOOK_NS + section)
+        following = {WORKBOOK_NS + name for name in _STYLE_SECTION_ORDER[_STYLE_SECTION_ORDER.index(section) + 1:]}
+        index = next((index for index, child in enumerate(styles) if child.tag in following), len(styles))
+        styles.insert(index, parent)
+    parent.extend(added)
+    parent.set("count", str(len(entries) + len(added)))
+
+
+def _sheet_style_index(value):
+    try:
+        index = int(value)
+    except (TypeError, ValueError):
+        raise ValueError("В таблице стилей XLSX неверный индекс.") from None
+    if not 0 <= index <= 4_294_967_295:
+        raise ValueError("В таблице стилей XLSX неверный индекс.")
+    return index
+
+
+def _merge_sheet_styles(target: ET.Element, source: ET.Element) -> tuple[dict[int, int], dict[int, int]]:
+    if any(styles.tag != WORKBOOK_NS + "styleSheet" for styles in (target, source)):
+        raise ValueError("Не удалось распознать таблицу стилей XLSX.")
+
+    fmt_parent, target_formats = _sheet_style_section(target, "numFmts", "numFmt")
+    formats_by_code, new_formats = {}, []
+
+    def number_formats(entries):
+        seen = set()
+        for entry in entries:
+            index = _sheet_style_index(entry.get("numFmtId"))
+            code = entry.get("formatCode")
+            if index < 164 or index in seen or code is None:
+                raise ValueError("В таблице стилей XLSX неверное описание формата числа.")
+            seen.add(index)
+            yield index, code
+
+    next_format = 164
+    for index, code in number_formats(target_formats):
+        formats_by_code.setdefault(code, index)
+        next_format = max(next_format, index + 1)
+
+    def format_index(code):
+        nonlocal next_format
+        if code not in formats_by_code:
+            if next_format > 4_294_967_295:
+                raise ValueError("В таблице стилей XLSX не осталось индексов формата числа.")
+            formats_by_code[code] = next_format
+            new_formats.append(ET.Element(WORKBOOK_NS + "numFmt", numFmtId=str(next_format), formatCode=code))
+            next_format += 1
+        return formats_by_code[code]
+
+    _, source_formats = _sheet_style_section(source, "numFmts", "numFmt")
+    format_map = {index: format_index(code) for index, code in number_formats(source_formats)}
+
+    def merge(section, item, transform=copy.deepcopy, *, required=False):
+        parent, existing = _sheet_style_section(target, section, item)
+        _, incoming = _sheet_style_section(source, section, item)
+        if required and (not existing or not incoming):
+            raise ValueError(f"В таблице стилей XLSX отсутствуют записи {section}.")
+        by_key, added, id_map = {}, [], {}
+        for index, record in enumerate(existing):
+            by_key.setdefault(_sheet_style_key(record), index)
+        for index, record in enumerate(incoming):
+            candidate = transform(record)
+            key = _sheet_style_key(candidate)
+            if key not in by_key:
+                by_key[key] = len(existing) + len(added)
+                added.append(candidate)
+            id_map[index] = by_key[key]
+        _append_sheet_styles(target, section, parent, existing, added)
+        return id_map
+
+    component_maps = {
+        attribute: merge(section, item, required=True)
+        for attribute, section, item in (
+            ("fontId", "fonts", "font"), ("fillId", "fills", "fill"), ("borderId", "borders", "border")
+        )
+    }
+
+    def remap(index_map, index):
+        try:
+            return index_map[index]
+        except KeyError:
+            raise ValueError("В таблице стилей XLSX нет записи, на которую ссылается формат ячейки.") from None
+
+    def xf(record):
+        result = copy.deepcopy(record)
+        for field, mapping in component_maps.items():
+            value = record.get(field)
+            index = remap(mapping, _sheet_style_index(value) if value is not None else 0)
+            if value is not None or index != 0:
+                result.set(field, str(index))
+        index = _sheet_style_index(record.get("numFmtId", "0"))
+        if index >= 164:
+            result.set("numFmtId", str(remap(format_map, index)))
+        return result
+
+    base_map = merge("cellStyleXfs", "xf", xf)
+
+    def cell_xf(record):
+        result = xf(record)
+        value = record.get("xfId")
+        if value is not None:
+            result.set("xfId", str(remap(base_map, _sheet_style_index(value))))
+        return result
+
+    def dxf(record):
+        result = copy.deepcopy(record)
+        number_format = result.find(WORKBOOK_NS + "numFmt")
+        if number_format is not None:
+            index = _sheet_style_index(number_format.get("numFmtId"))
+            code = number_format.get("formatCode")
+            if code is None:
+                raise ValueError("В таблице стилей XLSX не указан формат числа.")
+            if index >= 164:
+                number_format.set("numFmtId", str(format_index(code)))
+        return result
+
+    cell_map = merge("cellXfs", "xf", cell_xf, required=True)
+    dxf_map = merge("dxfs", "dxf", dxf)
+    _append_sheet_styles(target, "numFmts", fmt_parent, target_formats, new_formats)
+    return cell_map, dxf_map
+
+
+def _remap_sheet_xml(source, output, cell_styles: dict[int, int], dxf_styles: dict[int, int],
+                     shared_strings: tuple[ET.Element, ...], *,
+                     max_output_bytes: int = _STREAM_SHEET_XML_LIMIT) -> None:
+    namespace = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    separator = "\x1f"
+    relationship_prefix = OFFICE_REL + separator
+    parser = expat.ParserCreate(namespace_separator=separator)
+    parser.namespace_prefixes = True
+    parser.buffer_text = True
+    buffer = bytearray(b'<?xml version="1.0" encoding="UTF-8"?>')
+    output_bytes = len(buffer)
+    declarations = []
+    depth = 0
+    shared_depth = 0
+    index_text = None
+    string_written = False
+    special_characters = {"\r": "&#13;"}
+
+    def write(value):
+        nonlocal output_bytes
+        data = value if isinstance(value, bytes) else value.encode("utf-8")
+        output_bytes += len(data)
+        if output_bytes > max_output_bytes:
+            raise ValueError("Размер листа XLSX после переноса превышает лимит.")
+        buffer.extend(data)
+        if len(buffer) >= 64 * 1024:
+            output.write(buffer)
+            buffer.clear()
+
+    def name_parts(name):
+        uri, split, remainder = name.partition(separator)
+        if not split:
+            return "", name, name
+        local, _, prefix = remainder.partition(separator)
+        qualified = f"{prefix}:{local}" if prefix else local
+        return uri, local, qualified
+
+    def index_number(value, error):
+        value = value.strip()
+        if not 0 < len(value) <= 10 or not value.isascii() or not value.isdecimal():
+            raise ValueError(error)
+        return int(value)
+
+    def remap_index(attributes, key, indexes):
+        error = "Лист XLSX ссылается на отсутствующий стиль."
+        index = index_number(attributes[key], error)
+        if index not in indexes:
+            raise ValueError(error)
+        attributes[key] = str(indexes[index])
+
+    def namespace_start(prefix, uri):
+        declarations.append(("xmlns" if prefix is None else f"xmlns:{prefix}", uri or ""))
+
+    def start(name, attributes):
+        nonlocal depth, shared_depth, index_text, string_written
+        depth += 1
+        uri, local, qualified = name_parts(name)
+        if depth == 1 and (uri != namespace or local != "worksheet"):
+            raise ValueError("В части XLSX ожидался XML листа.")
+        if any(key.startswith(relationship_prefix) for key in attributes):
+            raise ValueError("Связанные части листа XLSX не поддерживаются.")
+        if shared_depth:
+            if depth != shared_depth + 1 or uri != namespace or local != "v" or string_written:
+                raise ValueError("Ячейка XLSX содержит некорректную ссылку на общую строку.")
+            index_text = ""
+            declarations.clear()
+            return
+        if uri == namespace:
+            if local == "phoneticPr" and "fontId" in attributes:
+                raise ValueError("Ссылки на стили фонетической разметки XLSX не поддерживаются.")
+            if local in {"c", "row"} and "s" in attributes:
+                remap_index(attributes, "s", cell_styles)
+            elif local == "c" and cell_styles.get(0, 0) != 0:
+                attributes["s"] = str(cell_styles[0])
+            elif local == "col" and "style" in attributes:
+                remap_index(attributes, "style", cell_styles)
+            if "dxfId" in attributes:
+                remap_index(attributes, "dxfId", dxf_styles)
+            if local == "c" and attributes.get("t") == "s":
+                attributes["t"] = "inlineStr"
+                shared_depth = depth
+                string_written = False
+
+        attrs = "".join(f" {key}={quoteattr(value)}" for key, value in declarations)
+        declarations.clear()
+        attrs += "".join(f" {name_parts(key)[2]}={quoteattr(value)}" for key, value in attributes.items())
+        write(f"<{qualified}{attrs}>")
+
+    def end(name):
+        nonlocal depth, shared_depth, index_text, string_written
+        if shared_depth and depth == shared_depth + 1:
+            error = "Лист XLSX ссылается на отсутствующую общую строку."
+            index = index_number(index_text, error)
+            if index >= len(shared_strings):
+                raise ValueError(error)
+            item = shared_strings[index]
+            if item.tag != f"{{{namespace}}}si":
+                raise ValueError("Некорректная запись таблицы общих строк XLSX.")
+            if item.find(WORKBOOK_NS + "phoneticPr") is not None:
+                raise ValueError("Фонетическая разметка общих строк XLSX не поддерживается.")
+            if any(key.startswith(f"{{{OFFICE_REL}}}") for child in item.iter() for key in child.attrib):
+                raise ValueError("Связи внутри общих строк XLSX не поддерживаются.")
+            inline = ET.Element(f"{{{namespace}}}is", item.attrib)
+            inline.extend(item)
+            write(ET.tostring(inline, encoding="utf-8").replace(b"\r", b"&#13;"))
+            string_written = True
+            index_text = None
+        else:
+            if depth == shared_depth:
+                if not string_written:
+                    raise ValueError("Ячейка XLSX не содержит индекса общей строки.")
+                shared_depth = 0
+            write(f"</{name_parts(name)[2]}>")
+        depth -= 1
+
+    def characters(data):
+        nonlocal index_text
+        if index_text is not None:
+            if len(index_text) + len(data) > 256:
+                raise ValueError("Недопустимый индекс общей строки XLSX.")
+            index_text += data
+        elif shared_depth and data.strip():
+            raise ValueError("Некорректное содержимое ячейки с общей строкой XLSX.")
+        else:
+            write(escape(data, special_characters))
+
+    def comment(value):
+        if index_text is None:
+            write(f"<!--{value}-->")
+
+    def processing_instruction(target, content):
+        if index_text is None:
+            suffix = f" {content}" if content else ""
+            write(f"<?{target}{suffix}?>")
+
+    def reject_entity(*args):
+        raise ValueError("DTD и внешние сущности в XML листа XLSX запрещены.")
+
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    parser.CharacterDataHandler = characters
+    parser.StartNamespaceDeclHandler = namespace_start
+    parser.CommentHandler = comment
+    parser.ProcessingInstructionHandler = processing_instruction
+    parser.StartDoctypeDeclHandler = reject_entity
+    parser.EntityDeclHandler = reject_entity
+    parser.ExternalEntityRefHandler = reject_entity
+    parser.SkippedEntityHandler = reject_entity
+
+    try:
+        while block := source.read(64 * 1024):
+            parser.Parse(block, False)
+        parser.Parse(b"", True)
+    except expat.ExpatError as error:
+        raise ValueError("Некорректный XML листа XLSX.") from error
+    if buffer:
+        output.write(buffer)
+
+
+def merge_workbook_sheet(
+    current: str | Path, incoming: str | Path, output: str | Path, sheet_name: str, *,
+    source_sheet: str | None = None, target_aliases: Iterable[str] = (),
+) -> None:
+    current, incoming, output = map(Path, (current, incoming, output))
     for source in (current, incoming):
         if output.resolve() == source.resolve() or (output.exists() and output.samefile(source)):
-            raise ValueError("Для сборки годовой книги необходим отдельный временный файл.")
+            raise ValueError("Укажите отдельный путь для результата XLSX.")
+    if not sheet_name or len(sheet_name) > 31 or re.search(r"[\\/*?:\[\]]", sheet_name):
+        raise ValueError("Недопустимое имя листа XLSX.")
 
     try:
         with ZipFile(current) as annual, ZipFile(incoming) as monthly:
@@ -1241,45 +1619,90 @@ def merge_year_sheet(current: Path, incoming: Path, output: Path, sheet_name: st
             monthly_names = set(monthly.namelist())
             if len(annual_names) != len(annual.infolist()) or len(monthly_names) != len(monthly.infolist()):
                 raise ValueError("В XLSX обнаружены повторяющиеся части.")
-            if _read_metadata(annual, STYLES) != _read_metadata(monthly, STYLES):
-                raise ValueError("Оформление годовой книги отличается от оформления месячного листа.")
-            if "xl/sharedStrings.xml" in monthly_names:
-                raise ValueError("Месячный лист должен содержать встроенные значения строк.")
-
             workbook = _xml_metadata(annual, WORKBOOK)
             monthly_workbook = _xml_metadata(monthly, WORKBOOK)
-            sheets = _sheets(workbook)
-            monthly_sheets = _sheets(monthly_workbook)
-            if len(monthly_sheets) != 1 or monthly_sheets[0].get("name") != sheet_name:
-                raise ValueError("Месячная книга должна содержать один лист с ожидаемым именем.")
-            monthly_part = _worksheet_path(monthly, monthly_sheets[0], _xml_metadata(monthly, RELATIONSHIPS))
+            epochs = []
+            for book in (workbook, monthly_workbook):
+                properties = book.find(WORKBOOK_NS + "workbookPr")
+                epochs.append(properties is not None and properties.get("date1904") in {"1", "true"})
+            if epochs[0] != epochs[1]:
+                raise ValueError("Книги XLSX используют разные системы дат.")
+            if monthly_workbook.find(WORKBOOK_NS + "externalReferences") is not None:
+                raise ValueError("Перенос из книги с внешними ссылками не поддерживается.")
 
-            relations = _xml_metadata(annual, RELATIONSHIPS)
-            matched = [(index, sheet) for index, sheet in enumerate(sheets) if sheet.get("name", "").casefold() == sheet_name.casefold()]
-            updated = {}
-            if matched:
-                if len(matched) != 1 or matched[0][1].get("name") != sheet_name:
-                    raise ValueError("Имя месячного листа неоднозначно в годовой книге.")
-                sheet_index, sheet = matched[0]
-                target_part = _worksheet_path(annual, sheet, relations)
+            sheets = _sheets(workbook)
+            source_sheets = _sheets(monthly_workbook)
+            if source_sheet is None and len(source_sheets) == 1:
+                source_index, source = 0, source_sheets[0]
             else:
-                sheet_index = len(sheets)
-                types = _xml_metadata(annual, CONTENT_TYPES)
+                source_index, source = _find_sheet(source_sheets, (source_sheet or sheet_name,))
+            if source is None:
+                raise ValueError("Лист не найден в исходной книге XLSX.")
+            source_name = source.attrib["name"]
+            monthly_part = _worksheet_path(monthly, source, _xml_metadata(monthly, RELATIONSHIPS))
+            if monthly.getinfo(monthly_part).file_size > _STREAM_SHEET_XML_LIMIT:
+                raise ValueError("Исходный лист XLSX слишком велик.")
+
+            sheet_index, target = _find_sheet(sheets, (sheet_name, *target_aliases))
+            relations = _xml_metadata(annual, RELATIONSHIPS)
+            types = _xml_metadata(annual, CONTENT_TYPES)
+            updated = {WORKBOOK: workbook}
+            if target is None:
                 target_part = _add_sheet(sheets, relations, types, annual_names, sheet_name)
+                target_name = sheet_name
                 updated[RELATIONSHIPS] = relations
                 updated[CONTENT_TYPES] = types
+            else:
+                target_part = _worksheet_path(annual, target, relations)
+                target_name = target.attrib["name"]
 
-            _update_filter(workbook, monthly_workbook, sheet_index)
-            updated[WORKBOOK] = workbook
-            with ZipFile(output, "w", compression=ZIP_DEFLATED, compresslevel=1) as result:
-                for part in annual.namelist():
-                    if part != target_part and part not in updated:
-                        _copy_part(annual, part, result, part)
-                for part, element in updated.items():
-                    result.writestr(part, ET.tostring(element, encoding="utf-8", xml_declaration=True))
-                _copy_part(monthly, monthly_part, result, target_part)
+            skipped = {target_part}
+            for relation in list(relations):
+                if relation.get("Type") == OFFICE_REL + "/calcChain":
+                    part = relation.get("Target", "")
+                    part = part[1:] if part.startswith("/") else "xl/" + part
+                    declarations = [
+                        entry for entry in types
+                        if entry.get("PartName") == "/" + part
+                        and entry.get("ContentType") == "application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml"
+                    ]
+                    if (
+                        not re.fullmatch(r"xl/[A-Za-z0-9_-]+\.xml", part)
+                        or part not in annual_names or len(declarations) != 1
+                    ):
+                        raise ValueError("Некорректная цепочка пересчёта XLSX.")
+                    skipped.add(part)
+                    relations.remove(relation)
+                    types.remove(declarations[0])
+                    updated[RELATIONSHIPS] = relations
+                    updated[CONTENT_TYPES] = types
+
+            _update_filter(workbook, monthly_workbook, source_index, sheet_index, source_name, target_name)
+            styles = _xml_metadata(annual, STYLES)
+            cell_styles, dxf_styles = _merge_sheet_styles(styles, _xml_metadata(monthly, STYLES))
+            updated[STYLES] = styles
+            strings = _shared_strings(monthly)
+            parts = {name: _metadata_xml(annual, name, element) for name, element in updated.items()}
+
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix=".xlsx-", dir=output.parent) as directory:
+                staged = Path(directory) / "result.xlsx"
+                with ZipFile(staged, "w", compression=ZIP_DEFLATED, compresslevel=1) as result:
+                    for part in annual.namelist():
+                        if part not in skipped and part not in parts:
+                            _copy_part(annual, part, result, part)
+                    for part, data in parts.items():
+                        result.writestr(part, data)
+                    with monthly.open(monthly_part) as src, result.open(target_part, "w") as dst:
+                        _remap_sheet_xml(
+                            src, dst, cell_styles, dxf_styles, strings, max_output_bytes=_STREAM_SHEET_XML_LIMIT,
+                        )
+                os.replace(staged, output)
     except (BadZipFile, ET.ParseError, KeyError) as error:
         raise ValueError("Не удалось прочитать структуру книги XLSX.") from error
+
+
+merge_year_sheet = merge_workbook_sheet
 
 
 _CHUNK_BYTES = 64 * 1024
