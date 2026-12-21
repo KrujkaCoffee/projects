@@ -10,6 +10,7 @@ import openpyxl as xlo
 from openpyxl import Workbook, load_workbook
 from openpyxl.utils import get_column_letter
 from openpyxl.styles import Alignment, Font, Border, Side
+from project_cust_38.excel_report_sheet import write_report_sheet
 from project_cust_38.Cust_progressBar import progress_decorator as CQTPD
 try:
     from docxtpl import DocxTemplate, RichText
@@ -926,9 +927,6 @@ def write_sheet_to_book(
 
     Возвращает путь к файлу.
     """
-    thin = Side(style="thin", color="858585")
-    border_all = Border(left=thin, right=thin, top=thin, bottom=thin)
-
     # --- Алиасы и порядок колонок ---
     if aliases is None:
         first = rows[0] if rows else {}
@@ -952,37 +950,9 @@ def write_sheet_to_book(
     else:
         ws = wb.create_sheet(title=sheet_name[:31])
 
-    # --- Шапка ---
-    for col_idx, h in enumerate(headers, start=1):
-        c = ws.cell(row=1, column=col_idx, value=h)
-        c.font = Font(bold=True, size=10, name="Arial")
-        c.alignment = Alignment(wrap_text=True, horizontal="center", vertical="center")
-        c.border = border_all
-
-    # --- Данные ---
-    for row_idx, row in enumerate(rows, start=2):
-        for col_idx, key in enumerate(visible_keys, start=1):
-            val = row.get(key, "")
-            c = ws.cell(row=row_idx, column=col_idx, value=val)
-            c.font = Font(size=10, name="Arial")
-            c.alignment = Alignment(wrap_text=True, vertical="top")
-            c.border = border_all
-            c.number_format = "@"   # текстовый формат — чтобы регномера не превращались в даты
-
-    # --- Ширины колонок (по реальным именам полей) ---
-    if widths:
-        for col_idx, key in enumerate(visible_keys, start=1):
-            w = widths.get(key)
-            if w:
-                ws.column_dimensions[ws.cell(row=1, column=col_idx).column_letter].width = w
-
-    # --- Закрепить шапку ---
-    ws.freeze_panes = "A2"
-
-    # --- Автофильтр по шапке ---
-    if headers:
-        last_col_letter = ws.cell(row=1, column=len(headers)).column_letter
-        ws.auto_filter.ref = f"A1:{last_col_letter}{len(rows) + 1}"
+    report_rows = (tuple(row.get(key, "") for key in visible_keys) for row in rows)
+    report_widths = ((widths or {}).get(key) for key in visible_keys)
+    write_report_sheet(ws, headers, report_rows, report_widths)
 
     # --- Убрать временный лист ---
     if "__tmp__" in wb.sheetnames:
