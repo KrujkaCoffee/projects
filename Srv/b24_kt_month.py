@@ -418,7 +418,7 @@ def _ndjson_rows(path: Path, month: str, through: date):
 
 
 def _json_rows(path: Path, month: str, snapshot: _Snapshot):
-    from Srv.kt_json_stream import JsonSnapshot
+    from project_cust_38.Cust_Excel import JsonSnapshot
 
     fields = set(JSON_FIELDS)
     count = 0
@@ -477,7 +477,7 @@ def _build_local_workbook(raw: Path, output: Path, month: str, snapshot: _Snapsh
         from openpyxl import Workbook
     except ImportError:
         raise ReportError("Для сборки XLSX на MES требуется openpyxl.") from None
-    from project_cust_38.excel_report_sheet import write_report_sheet
+    from project_cust_38.Cust_Excel import write_report_sheet
 
     book = Workbook(write_only=True)
     sheet = book.create_sheet(sheet_name)
@@ -544,7 +544,7 @@ def export_month(
                     temporary = payload
                     _verify_workbook(temporary)
                 if annual and target.exists():
-                    from project_cust_38.excel_year_sheet import merge_year_sheet
+                    from project_cust_38.Cust_Excel import merge_year_sheet
 
                     updated = temporary.with_name("year.xlsx")
                     try:
