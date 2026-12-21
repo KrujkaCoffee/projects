@@ -1,26 +1,24 @@
+import codecs
 import copy
-import re
+import json
+import math
 import os
+import re
 from builtins import range
-from typing import Generator, Iterable, Any
 from datetime import datetime
-import xlwings as XL
-import project_cust_38.Cust_Functions as F
+from functools import cache, wraps
+from pathlib import Path
+from shutil import copyfileobj
+from typing import Generator, Iterable, Any
+from xml.etree import ElementTree as ET
+from zipfile import BadZipFile, ZIP64_LIMIT, ZIP_DEFLATED, ZipFile
+
 import openpyxl as xlo
 from openpyxl import Workbook, load_workbook
+from openpyxl.cell import WriteOnlyCell
 from openpyxl.utils import get_column_letter
 from openpyxl.styles import Alignment, Font, Border, Side
-from project_cust_38.excel_report_sheet import write_report_sheet
-from project_cust_38.Cust_progressBar import progress_decorator as CQTPD
-try:
-    from docxtpl import DocxTemplate, RichText
-except Exception as e:
-    print(e)
 
-try:
-    from PyQt5 import   QtGui, QtCore ,QtWidgets
-except:
-    pass
 #https://programmersought.com/article/81673784973/
 
 BORDER_DICT = {'xlEdgeLeftAll': 1,  # Left edge of each cell in range, not in enumeration docs
@@ -120,6 +118,9 @@ def ogran(spis):
     return spis
 
 def zap_spis(spisok,putf,wb_name,ws_name,row,column,autofit=True, zag_bold=True,orient_g_v = 'v',return_putf=False):
+    import xlwings as XL
+    import project_cust_38.Cust_Functions as F
+
     spisok = ogran(spisok)
     if '.xlsx' not in wb_name:
         raise ValueError
@@ -179,6 +180,8 @@ def zap_spis(spisok,putf,wb_name,ws_name,row,column,autofit=True, zag_bold=True,
     return rez
     
 def pechat_table(spisok,row,column, orient_g_v = 'v', zag_bold = True, otstup_l=5.0, otstup_r=5.0,otstup_v=5.0,otstup_n=5.0,zoom=100,copies=1):
+    import xlwings as XL
+
     #file_path = F.put_po_umolch() + F.sep() + "wb_tmp"
     app = XL.App(visible=False, add_book=False)
     wb = app.books.add()
@@ -230,8 +233,25 @@ def clean_text_for_excel(value, *, replacement: str = " "):
     return text
 
 
-@CQTPD
+def _with_progress(function):
+    @cache
+    def decorated():
+        from project_cust_38.Cust_progressBar import progress_decorator
+
+        return progress_decorator(function)
+
+    @wraps(function)
+    def call(*args, **kwargs):
+        return decorated()(*args, **kwargs)
+
+    return call
+
+
+@_with_progress
 def save_table_colour(tbl,putf:str,wb_name_wout_exe:str,ws_name:str,row:int=1,column:int=1,hat:list=None,wo_hide_rows_cols=False,print_hat_tbl=True,hook_prog_bar=None):
+    import xlwings as XL
+    import project_cust_38.Cust_Functions as F
+
     wb_name = wb_name_wout_exe + ".xlsx"
     file_path = putf + F.sep() + F.clear_row_for_file_name_c(wb_name)
     if F.existence_file_c(file_path):
@@ -475,6 +495,8 @@ def save_table_colour_openpyxl(tbl, putf: str, wb_name_wout_exe: str, ws_name: s
                                hat: list = None, wo_hide_rows_cols=False, print_hat_tbl=True, hook_prog_bar=None):
     import openpyxl
     from openpyxl.styles import Alignment, Font, PatternFill, Border, Side
+    import project_cust_38.Cust_Functions as F
+
     wb_name = wb_name_wout_exe + ".xlsx"
     file_path = putf + F.sep() + F.clear_row_for_file_name_c(wb_name)
     print(file_path)
@@ -727,6 +749,8 @@ def save_table_colour_openpyxl(tbl, putf: str, wb_name_wout_exe: str, ws_name: s
 
 
 def format_borders(xl_range_obj, weight, XlBordersIndex='All', color_str:str = '0,0,0'):
+    import xlwings as XL
+
     color = XL.utils.rgb_to_int([int(_) for _ in color_str.split(',')])
     # documentation for borders object:
     #   https://learn.microsoft.com/en-us/office/vba/api/excel.borders
@@ -855,6 +879,7 @@ class ExcelParser:
 
 def prepare_docx_data(data, bold_header: bool):
     from docxtpl import DocxTemplate, RichText
+    import project_cust_38.Cust_Functions as F
 
     if len(data) == 0:
         return
@@ -899,6 +924,63 @@ def make_docx_report(
     doc.render(data)
     doc.save(output_docx_path)
     return output_docx_path
+
+def write_report_sheet(
+    sheet, headers, rows, widths, *, streaming=False, literal_text=False, date_column=None,
+):
+    header_font = Font(bold=True, size=10, name="Arial")
+    data_font = Font(size=10, name="Arial")
+    header_alignment = Alignment(wrap_text=True, horizontal="center", vertical="center")
+    data_alignment = Alignment(wrap_text=True, vertical="top")
+    thin = Side(style="thin", color="858585")
+    border = Border(left=thin, top=thin, right=thin, bottom=thin)
+
+    def format_cell(cell, column, is_header):
+        cell.border = border
+        if is_header:
+            cell.font = header_font
+            cell.alignment = header_alignment
+        else:
+            cell.font = data_font
+            cell.alignment = data_alignment
+            if column == date_column and type(cell.value) in (int, float):
+                cell.number_format = "dd.mm.yyyy hh:mm:ss"
+            else:
+                cell.number_format = "@"
+        if literal_text and isinstance(cell.value, str):
+            cell.data_type = "s"
+        return cell
+
+    for column, width in enumerate(widths, 1):
+        if width:
+            sheet.column_dimensions[get_column_letter(column)].width = width
+    sheet.freeze_panes = "A2"
+
+    if streaming:
+        style_samples = [(None, 1, True), (None, 1, False)]
+        if date_column is not None:
+            style_samples.append((1, date_column, False))
+        for value, column, is_header in style_samples:
+            sample = format_cell(WriteOnlyCell(sheet, value=value), column, is_header)
+            sheet.parent._cell_styles.add(sample._style)
+
+    def write_row(row_number, values, is_header=False):
+        if streaming:
+            sheet.append(
+                format_cell(WriteOnlyCell(sheet, value=value), column, is_header)
+                for column, value in enumerate(values, 1)
+            )
+        else:
+            for column, value in enumerate(values, 1):
+                format_cell(sheet.cell(row=row_number, column=column, value=value), column, is_header)
+
+    write_row(1, headers, is_header=True)
+    last_row = 1
+    for last_row, row in enumerate(rows, 2):
+        write_row(last_row, row)
+    if headers:
+        sheet.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{last_row}"
+
 
 def write_sheet_to_book(
     rows: list[dict],
@@ -966,3 +1048,305 @@ def write_sheet_to_book(
     os.makedirs(os.path.dirname(file_path) or ".", exist_ok=True)
     wb.save(file_path)
     return file_path
+
+
+WORKBOOK = "xl/workbook.xml"
+RELATIONSHIPS = "xl/_rels/workbook.xml.rels"
+CONTENT_TYPES = "[Content_Types].xml"
+STYLES = "xl/styles.xml"
+WORKBOOK_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+OFFICE_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+PACKAGE_REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+CONTENT_NS = "{http://schemas.openxmlformats.org/package/2006/content-types}"
+REL_ID = "{" + OFFICE_REL + "}id"
+WORKSHEET_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"
+FILTER_NAME = "_xlnm._FilterDatabase"
+METADATA_LIMIT = 4 * 1024 * 1024
+COPY_BUFFER = 1024 * 1024
+
+
+def _read_metadata(book: ZipFile, path: str) -> bytes:
+    if book.getinfo(path).file_size > METADATA_LIMIT:
+        raise ValueError(f"Служебная часть XLSX слишком велика: {path}.")
+    return book.read(path)
+
+
+def _xml_metadata(book: ZipFile, path: str) -> ET.Element:
+    return ET.fromstring(_read_metadata(book, path))
+
+
+def _worksheet_path(book: ZipFile, sheet: ET.Element, relations: ET.Element) -> str:
+    matches = [
+        item for item in relations.findall(PACKAGE_REL + "Relationship")
+        if item.get("Id") == sheet.get(REL_ID)
+    ]
+    if len(matches) != 1:
+        raise ValueError("Лист XLSX не связан с единственной частью книги.")
+    relation = matches[0]
+    if relation.get("Type") != OFFICE_REL + "/worksheet" or relation.get("TargetMode", "Internal") != "Internal":
+        raise ValueError("В XLSX указан неподдерживаемый тип листа.")
+    target = relation.get("Target", "")
+    target = target[1:] if target.startswith("/") else "xl/" + target
+    if not re.fullmatch(r"xl/worksheets/[A-Za-z0-9_-]+\.xml", target):
+        raise ValueError("В XLSX указан неподдерживаемый путь к листу.")
+    book.getinfo(target)
+    path = Path(target)
+    sheet_rels = (path.parent / "_rels" / (path.name + ".rels")).as_posix()
+    if sheet_rels in book.namelist():
+        raise ValueError("Замена листа XLSX с дополнительными связями не поддерживается.")
+    return target
+
+
+def _sheets(workbook: ET.Element) -> ET.Element:
+    sheets = workbook.find(WORKBOOK_NS + "sheets")
+    if sheets is None or len(sheets) == 0:
+        raise ValueError("В XLSX не найдено листов.")
+    return sheets
+
+
+def _add_sheet(
+    sheets: ET.Element,
+    relations: ET.Element,
+    types: ET.Element,
+    names: set[str],
+    sheet_name: str,
+) -> str:
+    sheet_id = max(int(sheet.attrib["sheetId"]) for sheet in sheets) + 1
+    relation_ids = {item.get("Id") for item in relations}
+    next_id = 1
+    while f"rId{next_id}" in relation_ids:
+        next_id += 1
+    relation_id = f"rId{next_id}"
+
+    part_names = {item.get("PartName") for item in types}
+    part_index = sheet_id
+    part = f"xl/worksheets/sheet{part_index}.xml"
+    while part in names or "/" + part in part_names:
+        part_index += 1
+        part = f"xl/worksheets/sheet{part_index}.xml"
+
+    ET.SubElement(sheets, WORKBOOK_NS + "sheet", {"name": sheet_name, "sheetId": str(sheet_id), REL_ID: relation_id})
+    ET.SubElement(relations, PACKAGE_REL + "Relationship", Id=relation_id, Type=OFFICE_REL + "/worksheet", Target="/" + part)
+    ET.SubElement(types, CONTENT_NS + "Override", PartName="/" + part, ContentType=WORKSHEET_TYPE)
+    return part
+
+
+def _update_filter(workbook: ET.Element, incoming: ET.Element, sheet_index: int) -> None:
+    incoming_filters = incoming.findall(
+        f"{WORKBOOK_NS}definedNames/{WORKBOOK_NS}definedName[@name='{FILTER_NAME}']"
+    )
+    if len(incoming_filters) > 1 or any(entry.get("localSheetId") != "0" for entry in incoming_filters):
+        raise ValueError("В месячной книге обнаружено неоднозначное описание автофильтра.")
+
+    defined = workbook.find(WORKBOOK_NS + "definedNames")
+    if defined is None:
+        if not incoming_filters:
+            return
+        defined = ET.Element(WORKBOOK_NS + "definedNames")
+        following = workbook.find(WORKBOOK_NS + "calcPr")
+        position = list(workbook).index(following) if following is not None else len(workbook)
+        workbook.insert(position, defined)
+
+    for entry in list(defined):
+        if entry.get("name") == FILTER_NAME and entry.get("localSheetId") == str(sheet_index):
+            defined.remove(entry)
+    if incoming_filters:
+        entry = copy.deepcopy(incoming_filters[0])
+        entry.set("localSheetId", str(sheet_index))
+        defined.append(entry)
+
+
+def _copy_part(source: ZipFile, source_part: str, target: ZipFile, target_part: str) -> None:
+    with source.open(source_part) as src, target.open(
+        target_part, "w", force_zip64=source.getinfo(source_part).file_size >= ZIP64_LIMIT
+    ) as dst:
+        copyfileobj(src, dst, length=COPY_BUFFER)
+
+
+def merge_year_sheet(current: Path, incoming: Path, output: Path, sheet_name: str) -> None:
+    for source in (current, incoming):
+        if output.resolve() == source.resolve() or (output.exists() and output.samefile(source)):
+            raise ValueError("Для сборки годовой книги необходим отдельный временный файл.")
+
+    try:
+        with ZipFile(current) as annual, ZipFile(incoming) as monthly:
+            annual_names = set(annual.namelist())
+            monthly_names = set(monthly.namelist())
+            if len(annual_names) != len(annual.infolist()) or len(monthly_names) != len(monthly.infolist()):
+                raise ValueError("В XLSX обнаружены повторяющиеся части.")
+            if _read_metadata(annual, STYLES) != _read_metadata(monthly, STYLES):
+                raise ValueError("Оформление годовой книги отличается от оформления месячного листа.")
+            if "xl/sharedStrings.xml" in monthly_names:
+                raise ValueError("Месячный лист должен содержать встроенные значения строк.")
+
+            workbook = _xml_metadata(annual, WORKBOOK)
+            monthly_workbook = _xml_metadata(monthly, WORKBOOK)
+            sheets = _sheets(workbook)
+            monthly_sheets = _sheets(monthly_workbook)
+            if len(monthly_sheets) != 1 or monthly_sheets[0].get("name") != sheet_name:
+                raise ValueError("Месячная книга должна содержать один лист с ожидаемым именем.")
+            monthly_part = _worksheet_path(monthly, monthly_sheets[0], _xml_metadata(monthly, RELATIONSHIPS))
+
+            relations = _xml_metadata(annual, RELATIONSHIPS)
+            matched = [(index, sheet) for index, sheet in enumerate(sheets) if sheet.get("name", "").casefold() == sheet_name.casefold()]
+            updated = {}
+            if matched:
+                if len(matched) != 1 or matched[0][1].get("name") != sheet_name:
+                    raise ValueError("Имя месячного листа неоднозначно в годовой книге.")
+                sheet_index, sheet = matched[0]
+                target_part = _worksheet_path(annual, sheet, relations)
+            else:
+                sheet_index = len(sheets)
+                types = _xml_metadata(annual, CONTENT_TYPES)
+                target_part = _add_sheet(sheets, relations, types, annual_names, sheet_name)
+                updated[RELATIONSHIPS] = relations
+                updated[CONTENT_TYPES] = types
+
+            _update_filter(workbook, monthly_workbook, sheet_index)
+            updated[WORKBOOK] = workbook
+            with ZipFile(output, "w", compression=ZIP_DEFLATED, compresslevel=1) as result:
+                for part in annual.namelist():
+                    if part != target_part and part not in updated:
+                        _copy_part(annual, part, result, part)
+                for part, element in updated.items():
+                    result.writestr(part, ET.tostring(element, encoding="utf-8", xml_declaration=True))
+                _copy_part(monthly, monthly_part, result, target_part)
+    except (BadZipFile, ET.ParseError, KeyError) as error:
+        raise ValueError("Не удалось прочитать структуру книги XLSX.") from error
+
+
+_CHUNK_BYTES = 64 * 1024
+_SPACE = re.compile(r"[ \t\r\n]*")
+_NUMBER_END = re.compile(r"[ \t\r\n,}\]]")
+_METADATA_FIELDS = {"format", "month", "headers", "rows", "through"}
+
+
+def _object_from_pairs(pairs):
+    value = dict(pairs)
+    if len(value) != len(pairs):
+        raise ValueError("JSON содержит повторяющееся поле")
+    return value
+
+
+def _reject_constant(_value):
+    raise ValueError("JSON содержит недопустимое число")
+
+
+def _finite_float(value):
+    number = float(value)
+    if not math.isfinite(number):
+        _reject_constant(value)
+    return number
+
+
+class JsonSnapshot:
+
+    def __init__(self, stream, *, max_bytes, max_value_bytes):
+        self.metadata = {}
+        self._stream = stream
+        self._remaining = max_bytes
+        self._max_value_bytes = max_value_bytes
+        self._utf8 = codecs.getincrementaldecoder("utf-8")()
+        self._decoder = json.JSONDecoder(
+            object_pairs_hook=_object_from_pairs,
+            parse_constant=_reject_constant,
+            parse_float=_finite_float,
+        )
+        self._buffer = ""
+        self._offset = 0
+        self._eof = False
+
+    def _fill(self, size=_CHUNK_BYTES):
+        block = self._stream.read(min(size, self._remaining + 1))
+        if len(block) > self._remaining:
+            raise ValueError("Превышен размер распакованного JSON")
+        self._remaining -= len(block)
+        self._eof = not block
+        self._buffer = self._buffer[self._offset:] + self._utf8.decode(block, final=self._eof)
+        self._offset = 0
+
+    def _peek(self):
+        while True:
+            self._offset = _SPACE.match(self._buffer, self._offset).end()
+            if self._offset < len(self._buffer):
+                return self._buffer[self._offset]
+            if self._eof:
+                return ""
+            self._fill()
+
+    def _take(self, delimiter):
+        if self._peek() != delimiter:
+            raise ValueError(f"В JSON ожидался разделитель {delimiter!r}")
+        self._offset += 1
+
+    def _check_value_size(self, end):
+        characters = end - self._offset
+        if characters > self._max_value_bytes or (
+            characters > self._max_value_bytes // 4
+            and len(self._buffer[self._offset:end].encode("utf-8")) > self._max_value_bytes
+        ):
+            raise ValueError("Превышен размер отдельного значения JSON")
+
+    def _extend_value(self):
+        if self._eof:
+            raise ValueError("Некорректное или неполное значение JSON")
+        self._check_value_size(len(self._buffer))
+        buffered = len(self._buffer) - self._offset
+        self._fill(min(max(_CHUNK_BYTES, buffered), self._max_value_bytes - buffered + 1))
+
+    def _value(self):
+        start = self._peek()
+        if not start:
+            raise ValueError("Неожиданный конец JSON")
+
+        if start in "-0123456789":
+            while not self._eof and not _NUMBER_END.search(self._buffer, self._offset):
+                self._extend_value()
+
+        while True:
+            try:
+                value, end = self._decoder.raw_decode(self._buffer, self._offset)
+            except json.JSONDecodeError:
+                self._extend_value()
+            except RecursionError:
+                raise ValueError("Слишком глубокая вложенность JSON") from None
+            else:
+                self._check_value_size(end)
+                self._offset = end
+                return value
+
+    def _rows_array(self):
+        self._take("[")
+        if self._peek() != "]":
+            while True:
+                yield self._value()
+                if self._peek() != ",":
+                    break
+                self._offset += 1
+        self._take("]")
+
+    def rows(self):
+        self._take("{")
+        metadata = {}
+        has_data = False
+        while self._peek() != "}":
+            if self._peek() != '"':
+                raise ValueError("В JSON ожидалось имя поля")
+            key = self._value()
+            self._take(":")
+            if key == "data" and not has_data:
+                has_data = True
+                yield from self._rows_array()
+            elif key in _METADATA_FIELDS and key not in metadata:
+                metadata[key] = self._value()
+            else:
+                raise ValueError("Неизвестное или повторяющееся поле JSON")
+            if self._peek() != ",":
+                break
+            self._offset += 1
+            if self._peek() == "}":
+                raise ValueError("Лишняя запятая в JSON")
+        self._take("}")
+        if not has_data or self._peek():
+            raise ValueError("Не найден массив данных или есть лишнее содержимое JSON")
+        self.metadata = metadata
