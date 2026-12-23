@@ -7,6 +7,7 @@ import project_cust_38.Cust_Qt as CQT
 import project_cust_38.Cust_Functions as F
 import project_cust_38.Cust_SQLite  as CSQ
 import project_cust_38.Cust_mes as CMS
+from project_cust_38 import powerz_outplan_alert
 
 from project_cust_38.Cust_config import Config as CFG
 
@@ -285,6 +286,8 @@ def confirm_row(self:mywindow, *args):
     snum = int(dict_row['Пномер'])
     new_row = CSQ.custom_request_c(self.db_naryd, f"""UPDATE jur_vnepl SET  (Утверждено)
        = ({CSQ.questions_for_mask(tmp)}) WHERE Пномер == {snum} RETURNING *""", list_of_lists_c=tmp, rez_dict=True, one=True)
+    if CFG.place.poki == 0:
+        powerz_outplan_alert.on_approval(new_row)
 
     apply_otk_after_confirm(new_row['Кплан_номер'], new_row['code_category'], new_row['Номер_внепланового_наряда'])
     send_msg(self, snum, 'Утверждение внеплана')
@@ -381,6 +384,8 @@ def apply_row_technolog(self:mywindow):
     snum = int(dict_row['Пномер'])
     new_row = CSQ.custom_request_c(self.db_naryd,f"""UPDATE jur_vnepl SET  (Статус, Журнал_замеч_номер,Номер_нов_мк)
    = ({CSQ.questions_for_mask(tmp)}) WHERE Пномер == {snum} RETURNING *""",list_of_lists_c=tmp, rez_dict=True, one=True)
+    if CFG.place.poki == 0 and new_row and new_row['Статус'] == 'Принято':
+        powerz_outplan_alert.on_card_saved(new_row['Номер_нов_мк'])
 
     apply_otk_after_confirm(new_row['Кплан_номер'], new_row['code_category'], new_row['Номер_внепланового_наряда'])
     if dict_row['Номер_внепланового_наряда'] != '0':

@@ -93,7 +93,7 @@ class B24Sender(BaseSender):
         return False
 
     def send_msg_by_chat_id(self, chat_id: str|int, msg: str, attach = None,form_dict:dict=None,msg_bold:bool=False,basement_msg:str=None,
-                            message_id: int = None) -> bool:
+                            message_id: int = None, *, timeout=None) -> int | bool:
         if isinstance(chat_id, int):
             chat_id = f"chat{chat_id}"
         if msg_bold:
@@ -112,7 +112,7 @@ class B24Sender(BaseSender):
         if message_id is not None:
             endpoint = self._EDIT_MESSAGE_ENDPOINT
             body['MESSAGE_ID'] = message_id
-        response = requests.post(f'{self._URL}{endpoint}', json=body, verify=False)
+        response = requests.post(f'{self._URL}{endpoint}', json=body, verify=False, timeout=timeout)
         data = response.json()
         match data:
             case {'result': chat_id}:
@@ -169,8 +169,9 @@ class B24Sender(BaseSender):
             form_dict: dict = None,
             msg_bold: bool = False,
             basement_msg: str = None,
-            message_id: int = None
-    ) -> bool:
+            message_id: int = None,
+            *, timeout=None,
+    ) -> int | bool:
         """
         Отправляет сообщение в личный чат пользователя.
         :param user_id:   ID пользователя в Битрикс24
@@ -189,7 +190,8 @@ class B24Sender(BaseSender):
             form_dict=form_dict,
             msg_bold=msg_bold,
             basement_msg=basement_msg,
-            message_id=message_id
+            message_id=message_id,
+            timeout=timeout,
         )
 
     def send_msg_table_to_user(

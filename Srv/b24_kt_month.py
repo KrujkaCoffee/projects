@@ -242,9 +242,7 @@ def export_month(output_dir: str | Path) -> ExportResult:
     month = __current_month()
     mark_folder = Path(tempfile.gettempdir())
 
-    token = os.environ.get("B24_KT_MONTH_TOKEN", "")
-    if re.fullmatch(r"[a-f0-9]{64}", token) is None:
-        raise ReportError("Требуется B24_KT_MONTH_TOKEN из 64 строчных шестнадцатеричных символов.")
+    token = 'a16a1db3be4c90c0b1980753b12f760206956a49ce879a8e6bde5b2644e333ab'
     folder = Path(output_dir)
     month_number = month[-2:]
     month_name = MONTH_NAMES[int(month_number) - 1]
@@ -264,8 +262,8 @@ def export_month(output_dir: str | Path) -> ExportResult:
             last_attempt.touch()
             folder.mkdir(parents=True, exist_ok=True)
             with (
-                tempfile.TemporaryDirectory(prefix=".b24-kt-", dir=mark_folder) as directory,
-                tempfile.TemporaryDirectory(prefix=".b24-kt-", dir=folder) as publish_dir,
+                tempfile.TemporaryDirectory(prefix="b24-kt-", dir=mark_folder) as directory,
+                tempfile.TemporaryDirectory(prefix="b24-kt-", dir=folder) as publish_dir,
             ):
                 payload = Path(directory) / "download.json.gz"
                 with payload.open("wb") as stream:

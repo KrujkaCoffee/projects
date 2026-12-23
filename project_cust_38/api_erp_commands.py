@@ -374,11 +374,11 @@ def post_wet_code(text: str, erp_base_name: str|None = None, **kwargs)->AnswerER
                                                f'/ru_RU/hs/mes/sysexchange/v1/wet_code/none'
                                                ), kwargs=kwargs)
 
-def get_wet_request(text: str, refs: Refs_wet | None = None, lazy_method_huours=0, **kwargs):
+def get_wet_request(text: str, refs: Refs_wet | None = None, lazy_method_huours=0, *, timeout=None, **kwargs):
     return _get_wet_request_base(text=text, refs=refs, lazy_method_huours=lazy_method_huours,
                          aut = Autentication1C(CFG.Config.user_config.ERP_base, USER_ERP,PASS_ERP,
                                                f'/ru_RU/hs/mes/sysexchange/v1/wet_request/none'
-                                               ), kwargs=kwargs)
+                                               ), timeout=timeout, kwargs=kwargs)
 
 def get_wet_request_DO(text: str, refs: Refs_wet | None = None, lazy_method_huours=0, **kwargs):
     return _get_wet_request_base(text=text, refs=refs, lazy_method_huours=lazy_method_huours,
@@ -387,7 +387,7 @@ def get_wet_request_DO(text: str, refs: Refs_wet | None = None, lazy_method_huou
                                                ), kwargs=kwargs)
 
 def _get_wet_request_base(text: str, refs: Refs_wet | None = None, lazy_method_huours=0, aut: Autentication1C = None,
-                         **kwargs):
+                         *, timeout=None, **kwargs):
     start = F.now('')
     logger.debug('')
     logger.debug(f'---------------')
@@ -533,7 +533,8 @@ def _get_wet_request_base(text: str, refs: Refs_wet | None = None, lazy_method_h
                     logger.debug(f'wet_req end DB {(F.now('') - start).total_seconds()}')
                     return 200, old_data_db
     try:
-        response = requests.get(url, json=dict_data, headers=headers, params=params, auth=(aut.login, aut.password))
+        response = requests.get(url, json=dict_data, headers=headers, params=params,
+                                auth=(aut.login, aut.password), timeout=timeout)
     except:
         logger.debug(f'wet_req end err (Code: None) resp {(F.now('')  - start).total_seconds()}')
         if old_data_db:

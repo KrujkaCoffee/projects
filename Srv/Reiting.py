@@ -99,7 +99,7 @@ class ErrorRequestHandler(logging.Handler):
 {trace}
             """
             self.sender.send_msg_by_chat_id(
-                'chat78766',
+                'chat77068',
                 msg
             )
 
@@ -2591,7 +2591,7 @@ except Exception as e:
 #             raise RuntimeError("Не удалось обновить требуемую дату КД")
 
 
-KT_REPORT_PATH = "O://ОБЩАЯ//Обмен//Реестр сведений КТ"
+KT_REPORT_PATH = r"\\srv-fs\Disk_O\Common\Обмен\Реестр сведений КТ"
 KT_REPORT_CHAT_ID = 112572
 
 
@@ -2798,9 +2798,9 @@ t24h_b24_kt = IntervalTrigger('реестр выгрузок КТ Битрикс
 t2h  = IntervalTrigger('раз в 2ч',  interval_min=2 * 60) # каждые 2 часа обновление
 t30m = IntervalTrigger('раз в 30м', interval_min=30) # каждые 0.5 часа обновление
 t10m = IntervalTrigger('раз в 10м', interval_min=10) # каждые 10 мин обновление
-
 if bool('test') == False:
-    update_secrets(True)
+    update_secrets()
+    update_secrets_b24()
     quit()
 
 # with decorated_log('Синхронизация требуемой даты КД'):
@@ -2960,7 +2960,7 @@ while True:
             except Exception as e:
                 logger.error(f'Неудачная попытка обновления Факт нарядов для плана', exc_info=e)
 
-        if t24h.is_due() and current_hour >= 23 and current_hour <= 6: #01.09.25
+        if t24h.is_due() and current_hour >= 0 and current_hour <= 6: #01.09.25
             t24h.consume()
             #============== Обновление данных по КТ ==============
             update_secrets()

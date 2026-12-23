@@ -15,6 +15,7 @@ from mk_gui import Ui_MainWindow  # импорт нашего сгенериро
 import sys
 import project_cust_38.Cust_SQLite as CSQ
 import project_cust_38.Cust_mes as CMS
+from project_cust_38 import powerz_outplan_alert
 import project_cust_38.Cust_Excel as CEX
 import project_cust_38.Zamechaniya as ZMCH
 import obespechenie as OBSP
@@ -1586,8 +1587,10 @@ class mywindow(QtWidgets.QMainWindow):
             blob = F.to_binary_pickle(res)
             if not CQT.msgboxgYN(f'ТОчно внести правку?'):
                 return
-            CSQ.custom_request_c(self.db_resxml, f'''UPDATE res SET data = ? WHERE "Номер_мк" = ?;''',
-                                 list_of_lists_c=[blob, int(nom_mk)])
+            saved = CSQ.custom_request_c(self.db_resxml, f'''UPDATE res SET data = ? WHERE "Номер_мк" = ?;''',
+                                         list_of_lists_c=[blob, int(nom_mk)])
+            if saved:
+                powerz_outplan_alert.on_card_saved(nom_mk)
 
         if self.ui.tabWidget_5.currentIndex() == CQT.number_table_by_name_c(self.ui.tabWidget_5, 'XML'):
             if not CQT.msgboxgYN(f'ТОчно внести правку?'):
@@ -3873,6 +3876,7 @@ class mywindow(QtWidgets.QMainWindow):
                 'Ошибки МК'
             )
             CQT.msgbox('Ресурсная успешно добавлена')
+        powerz_outplan_alert.on_card_saved(nom_tek_mk)
 
     @CQT.onerror
     def create_and_add_res_to_mk(self):
@@ -5799,11 +5803,11 @@ SELECT
                                    conn=CONN,
                                    cur=cur, one=True)
         if len(rez) == 1:
-            CSQ.custom_request_c(self.db_resxml, """INSERT INTO res(Номер_мк,data) VALUES (?,?);""", conn=CONN,
-                                 cur=cur, list_of_lists_c=[[int(nom), res_pickle]])
+            saved_res = CSQ.custom_request_c(self.db_resxml, 'INSERT INTO res(Номер_мк,data) VALUES (?,?);',
+                                             conn=CONN, cur=cur, list_of_lists_c=[[int(nom), res_pickle]])
         else:
-            CSQ.custom_request_c(self.db_resxml, """UPDATE res SET(Номер_мк,data) = (?,?);""", conn=CONN,
-                                 cur=cur, list_of_lists_c=[[int(nom), res_pickle]])
+            saved_res = CSQ.custom_request_c(self.db_resxml, 'UPDATE res SET(Номер_мк,data) = (?,?);',
+                                             conn=CONN, cur=cur, list_of_lists_c=[[int(nom), res_pickle]])
         CSQ.close_bd(CONN, cur)
 
         CSQ.custom_request_c(self.bd_files, """INSERT INTO  MK_founding(Num_mk,file,fio) VALUES (?,?,?);""",
@@ -5813,8 +5817,11 @@ SELECT
                 CQT.msgbox(f'Не выбран номер из журнала внеплана')
                 return
             nom_jur_vnepl = int(self.ui.cmb_nom_jur_vneplan.currentText())
-            CSQ.custom_request_c(self.bd_naryad,
-                                 f'''UPDATE jur_vnepl SET Номер_нов_мк = {nom} WHERE Пномер ={nom_jur_vnepl}''')
+            linked = CSQ.custom_request_c(self.bd_naryad,
+                                          'UPDATE jur_vnepl SET "Номер_нов_мк"=? WHERE "Пномер"=? RETURNING "Пномер"',
+                                          list_of_lists_c=[[int(nom), nom_jur_vnepl]], rez_dict=True, one=True)
+            if saved_res and linked:
+                powerz_outplan_alert.on_card_saved(nom)
 
         # nom = str(CSQ.find_in_db_c(self.bd_naryad, 'mk',{'Дата':data_sozd},['Пномер'])[0][0])
         if self.ui.tabWidget_2.currentIndex() == 0:
