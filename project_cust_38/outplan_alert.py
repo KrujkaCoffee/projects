@@ -7,17 +7,19 @@ import pickle
 import pickletools
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 from threading import Thread
 from uuid import UUID
 
-from . import Constants
+from . import Constants, Cust_SQLite as CSQ, api_erp_commands as APIERP
+from .Constants import Servers
 
 
 MIN_EXCESS_PERCENT = 4.0
+SEND_TIMEOUT = (5, 20)
+LOGGER = logging.getLogger(__name__)
 
 ERP_MIN_WAGE_UNITS = {'минзаработнплат', 'минимальнаязаработнаяплата'}
 
@@ -84,23 +86,31 @@ def __card_date(value):
     return parsed.date() if parsed else None
 
 
-def __load_dictionaries(query):
-    ops = query('SELECT kod, name, kr_default, kal_pl_podr FROM operacii WHERE poki=0')
+def __load_dictionaries():
+    ops = CSQ.custom_request_c(Servers.db_naryad, '''
+        SELECT kod, name, kr_default, kal_pl_podr FROM operacii WHERE poki=0
+    '''.strip(), rez_dict=True, debug=False)
     by_code = {row['kod']: row for row in ops}
     by_name = {row['name']: row for row in ops}
-    for row in query('''SELECT r.old_name, o.kod FROM operacii_renames r
-                       JOIN operacii o ON o.kod=r.kod WHERE o.poki=0'''):
+    renames = CSQ.custom_request_c(Servers.db_naryad, '''
+        SELECT r.old_name, o.kod FROM operacii_renames r JOIN operacii o ON o.kod=r.kod WHERE o.poki=0
+    '''.strip(), rez_dict=True, debug=False)
+    for row in renames:
         by_name[row['old_name']] = by_name[by_code[row['kod']]['name']]
-    centers = {row['code']: row for row in query('''
+    center_rows = CSQ.custom_request_c(Servers.db_naryad, '''
         SELECT c."Код" AS code, c.use_in_estimate_plan AS enabled,
                e."Опер_код_для_ткп_стат" AS fallback_operation
         FROM rab_c c JOIN etaps e ON e.s_num=c.etaps_num
         JOIN "Подразделения" u ON u."Подразделение_Key"=c."ref_Подразделения"
         JOIN "СтруктураПредприятия" s ON s."Ref"=c."ref_СтруктураПредприятия"
-        WHERE c.poki=0''')}
+        WHERE c.poki=0
+    '''.strip(), attach_dbs=(str(Servers.db_users),), rez_dict=True, debug=False)
+    centers = {row['code']: row for row in center_rows}
     stages = set()
-    for row in query('''SELECT "Имя" AS tab, "Имя_поля" AS fields
-                        FROM podrazdel WHERE poki=0 OR poki IS NULL'''):
+    stage_rows = CSQ.custom_request_c(Servers.db_kplan, '''
+        SELECT "Имя" AS tab, "Имя_поля" AS fields FROM podrazdel WHERE poki=0 OR poki IS NULL
+    '''.strip(), rez_dict=True, debug=False)
+    for row in stage_rows:
         stages.update(f"{row['tab']}.{field}" for field in (row['fields'] or '').split(';') if field)
     return by_name, by_code, centers, stages
 
@@ -165,42 +175,47 @@ def __calculate_card(route, count, dictionaries, report):
     return result
 
 
-def __collect(query, request_id):
+def __collect(request_id):
     link = '''FROM jur_vnepl j JOIN mk m ON m."Пномер"=j."МК"
         JOIN plan p ON p."Пномер"=m."НомКплан"
         JOIN "пл_оуп" u ON u."НомПл"=p."Пномер"
         JOIN "знпр" z ON z.s_num=u."Пномер_ЗП"'''
-    orders = query(f'''SELECT DISTINCT z.s_num AS order_id,z."№ERP" AS pu,z."Год" AS year
-                       {link} WHERE j."Пномер"=? AND p.poki=0''', (request_id,))
+    orders = CSQ.custom_request_c(Servers.db_naryad, f'''SELECT DISTINCT z.s_num AS order_id,z."№ERP" AS pu,z."Год" AS year
+        {link} WHERE j."Пномер"=? AND p.poki=0''',
+        list_of_lists_c=[[request_id]], attach_dbs=(str(Servers.db_kplan),), rez_dict=True, debug=False)
     if len(orders) != 1:
         raise ValueError('У заявки должна быть одна однозначная связь с ПУ Пауэрза')
     order = orders[0]
-    positions = query('''SELECT DISTINCT p."Пномер" AS position_id,p."МК" AS card
+    positions = CSQ.custom_request_c(Servers.db_kplan, '''SELECT DISTINCT p."Пномер" AS position_id,p."МК" AS card
         FROM plan p JOIN "пл_оуп" u ON u."НомПл"=p."Пномер"
-        WHERE u."Пномер_ЗП"=? AND p.poki=0 ORDER BY position_id''', (order['order_id'],))
-    requests = query(f'''SELECT DISTINCT j."Пномер" AS request_id,j."МК" AS base_card,
+        WHERE u."Пномер_ЗП"=? AND p.poki=0 ORDER BY position_id''',
+        list_of_lists_c=[[order['order_id']]], rez_dict=True, debug=False)
+    requests = CSQ.custom_request_c(Servers.db_naryad, f'''SELECT DISTINCT j."Пномер" AS request_id,j."МК" AS base_card,
         j."Номер_нов_мк" AS extra_card,j."Номер_внепланового_наряда" AS direct_work_order,
         j."Статус" AS status,j."Утверждено" AS approval,j.code_category AS category
-        {link} WHERE z.s_num=? AND p.poki=0''', (order['order_id'],))
+        {link} WHERE z.s_num=? AND p.poki=0''',
+        list_of_lists_c=[[order['order_id']]], attach_dbs=(str(Servers.db_kplan),), rez_dict=True, debug=False)
     card_ids = sorted({__integer(row['card']) for row in positions} |
                       {__integer(row['extra_card']) for row in requests})
     marks = ','.join('?' for _ in card_ids)
-    cards = {row['card']: row for row in query(f'''SELECT "Пномер" AS card,"НомКплан" AS position_id,
+    card_rows = CSQ.custom_request_c(Servers.db_naryad, f'''SELECT "Пномер" AS card,"НомКплан" AS position_id,
         "Количество" AS quantity,"Тип" AS type,"Дата" AS date,"На_удал" AS retired
-        FROM mk WHERE "Пномер" IN ({marks})''', card_ids)}
-    extras_on_positions = query('''SELECT DISTINCT m."Пномер" AS card,m."НомКплан" AS position_id,
+        FROM mk WHERE "Пномер" IN ({marks})''', list_of_lists_c=[card_ids], rez_dict=True, debug=False)
+    cards = {row['card']: row for row in card_rows}
+    extras_on_positions = CSQ.custom_request_c(Servers.db_naryad, '''SELECT DISTINCT m."Пномер" AS card,m."НомКплан" AS position_id,
         m."Тип" AS type FROM mk m JOIN "пл_оуп" u ON u."НомПл"=m."НомКплан"
-        WHERE u."Пномер_ЗП"=? AND m."Тип" IN (2,5) ORDER BY card''', (order['order_id'],))
+        WHERE u."Пномер_ЗП"=? AND m."Тип" IN (2,5) ORDER BY card''',
+        list_of_lists_c=[[order['order_id']]], attach_dbs=(str(Servers.db_kplan),), rez_dict=True, debug=False)
     return order, positions, requests, cards, extras_on_positions
 
 
-def __calculate(query, request_id, as_of=None):
-    order, positions, requests, cards, extras = __collect(query, request_id)
+def __calculate(request_id, as_of):
+    order, positions, requests, cards, extras = __collect(request_id)
     target = next(row for row in requests if row['request_id'] == request_id)
     target_time = timestamp(target['approval'])
     if target['status'] != 'Принято' or target_time is None:
         raise ValueError('Нужна принятая заявка с датой утверждения')
-    available_on = as_of.date() if as_of else target_time.date()
+    available_on = as_of.date()
     if available_on < target_time.date():
         raise ValueError('Дата расчёта предшествует утверждению целевой заявки')
     baseline, previous, current = Counter(), Counter(), Counter()
@@ -209,14 +224,15 @@ def __calculate(query, request_id, as_of=None):
               'resource_version': 'РС из источника чтения. Версия на дату утверждения не восстановлена.',
               'route_calculation': {'reserve_factor': 1, 'uncertainty_factor': 1, 'cards': []},
               'issues': []}
-    dictionaries = __load_dictionaries(query)
+    dictionaries = __load_dictionaries()
 
     def add_card(card, role, accumulator):
         card_id = card['card']
         entry = {'card': card_id, 'role': role, 'quantity': card['quantity'], 'operations': []}
         report['route_calculation']['cards'].append(entry)
         try:
-            routes = query('SELECT data FROM res WHERE "Номер_мк"=?', (card_id,))
+            routes = CSQ.custom_request_c(Servers.db_resxml, 'SELECT data FROM res WHERE "Номер_мк"=?',
+                                          list_of_lists_c=[[card_id]], rez_dict=True, debug=False)
             if len(routes) != 1:
                 raise ValueError('Ожидается одна ресурсная спецификация')
             result = __calculate_card(__load_route(routes[0]['data']), card['quantity'], dictionaries, entry)
@@ -288,19 +304,20 @@ def __calculate(query, request_id, as_of=None):
                                              for row in extras if row['card'] not in linked]
     target_card = __integer(target['extra_card'])
     if target_card:
-        report['work_orders_for_reference'] = query('''SELECT "Пномер" AS work_order,
+        report['work_orders_for_reference'] = CSQ.custom_request_c(Servers.db_naryad, '''SELECT "Пномер" AS work_order,
             "Дата" AS created_at,"Распред_дата" AS assigned_at,"Внеплан" AS kind,
             "Опер_колво" AS operation_quantity,"Опер_время" AS operation_minutes,
             "Твремя" AS work_order_minutes,"Норма_времени" AS work_order_norm_minutes
-            FROM naryad WHERE "Номер_мк"=? ORDER BY "Пномер"''', (target_card,))
+            FROM naryad WHERE "Номер_мк"=? ORDER BY "Пномер"''',
+            list_of_lists_c=[[target_card]], rez_dict=True, debug=False)
         report['work_orders_usage'] = 'Справочно. Вместо минут нарядов в расчёт входит норма РС доп-МК.'
     return report, baseline, previous, current
 
 
-def __erp_rows(api, text, ref_kind, ref, action):
-    refs = api.Refs_wet(text)
-    refs.add_ref(api.Ref_wet('Ссылка', ref_kind, ref))
-    code, payload = api.get_wet_request(text=text, refs=refs, lazy_method_huours=0, timeout=(5, 30))
+def __erp_rows(text, ref_kind, ref, action):
+    refs = APIERP.Refs_wet(text)
+    refs.add_ref(APIERP.Ref_wet('Ссылка', ref_kind, ref))
+    code, payload = APIERP.get_wet_request(text=text, refs=refs, lazy_method_huours=0, timeout=(5, 30))
     rows = payload.get('data') if isinstance(payload, dict) else None
     if code != 200 or not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         raise ValueError(f'1С не вернула {action}. Код ответа {code}.')
@@ -335,18 +352,19 @@ def __erp_minutes(value, unit, *, legacy_minutes=False):
     raise ValueError(f'Неизвестная единица трудозатрат 1С {unit!r}')
 
 
-def __erp_mapping(query):
-    rows = query('''SELECT g.name AS field,g.etap_name_from_erp_1c AS erp_stage
+def __erp_mapping():
+    rows = CSQ.custom_request_c(Servers.db_users, '''SELECT g.name AS field,g.etap_name_from_erp_1c AS erp_stage
         FROM group_vid_rab_for_plan g JOIN podrazdel p ON p."Пномер"=g.num_podr
-        WHERE (p.poki=0 OR p.poki IS NULL) AND g.composite=0''')
+        WHERE (p.poki=0 OR p.poki IS NULL) AND g.composite=0''',
+        attach_dbs=(str(Servers.db_kplan),), rez_dict=True, debug=False)
     by_stage = defaultdict(set)
     primary = {row['field'] for row in rows}
     for row in rows:
         for label in (row['erp_stage'] or '').split(';'):
             if label.strip():
                 by_stage[label.strip().casefold()].add(row['field'])
-    work_refs = query('''SELECT "ref_Key_erp" AS ref,group_for_plan AS field
-                         FROM vid_rab_po_dolg WHERE "ref_Key_erp" IS NOT NULL''')
+    work_refs = CSQ.custom_request_c(Servers.db_users, '''SELECT "ref_Key_erp" AS ref,group_for_plan AS field
+        FROM vid_rab_po_dolg WHERE "ref_Key_erp" IS NOT NULL''', rez_dict=True, debug=False)
     by_work = defaultdict(set)
     for row in work_refs:
         if row['field'] in primary:
@@ -356,20 +374,21 @@ def __erp_mapping(query):
     return by_stage, by_work
 
 
-def __read_erp_budget(query, report, api, minute_unit_specs=()):
+def __read_erp_budget(report):
     order = report['order']
     audit = report['erp'] = {'positions': [], 'labor_rows': [], 'mapping': [],
                              'order_rows': [], 'unmatched_order_rows': [],
                              'revision_scope': 'Текущая версия РС по строке заказа. История изменений не загружается.',
-                             'legacy_minute_unit_specifications': sorted(minute_unit_specs)}
-    positions = query('''SELECT DISTINCT p."Пномер" AS position_id,z."Ref_Key_py" AS order_ref,
+                             'legacy_minute_unit_specifications': sorted(Constants.OUTPLAN_ALERT_MINUTE_UNIT_SPECIFICATIONS)}
+    positions = CSQ.custom_request_c(Servers.db_kplan, '''SELECT DISTINCT p."Пномер" AS position_id,z."Ref_Key_py" AS order_ref,
         u."Номенклатура_ЕРП_ref" AS item_ref,u."Количество" AS quantity,
         top."Спецификация_код_ЕРП" AS expected_code,top."Предв_спецификация_ЕРП" AS preliminary_code,
         top."Фдата_зав_спецЕРП" AS finished_on
         FROM plan p JOIN "пл_оуп" u ON u."НомПл"=p."Пномер"
         JOIN "знпр" z ON z.s_num=u."Пномер_ЗП"
         LEFT JOIN "пл_топ" top ON top."НомПл"=p."Пномер"
-        WHERE z.s_num=? AND p.poki=0 ORDER BY position_id''', (order['order_id'],))
+        WHERE z.s_num=? AND p.poki=0 ORDER BY position_id''',
+        list_of_lists_c=[[order['order_id']]], rez_dict=True, debug=False)
     audit['positions'] = positions
     expected_positions = {row['position_id'] for row in report['positions']}
     if len(positions) != len(expected_positions) or {row['position_id'] for row in positions} != expected_positions:
@@ -379,7 +398,7 @@ def __read_erp_budget(query, report, api, minute_unit_specs=()):
         raise ValueError('Не найден однозначный GUID заказа на производство из 1С')
     order_ref = order_refs.pop()
     audit['order_ref'] = order_ref
-    rows = __erp_rows(api, '''ВЫБРАТЬ
+    rows = __erp_rows('''ВЫБРАТЬ
         Строки.Ссылка.Номер КАК НомерПУ,
         ГОД(Строки.Ссылка.Дата) КАК ГодПУ,
         Строки.Ссылка.Проведен КАК Проведен,
@@ -400,7 +419,7 @@ def __read_erp_budget(query, report, api, minute_unit_specs=()):
     specs = {}
     used_lines = set()
     acceptance = timestamp(report['approval'])
-    by_stage, by_work = __erp_mapping(query)
+    by_stage, by_work = __erp_mapping()
     budget = Counter()
     for pos in positions:
         code = str(pos['expected_code'] or '').strip()
@@ -422,7 +441,7 @@ def __read_erp_budget(query, report, api, minute_unit_specs=()):
         if not spec_ref:
             raise ValueError(f'У РС {code} нет GUID в заказе')
         if spec_ref not in specs:
-            specs[spec_ref] = __erp_specification(api, spec_ref, code, acceptance)
+            specs[spec_ref] = __erp_specification(spec_ref, code, acceptance)
         header, labor = specs[spec_ref]
         scale = quantity / __number(header['БазовоеКоличество'])
         pos.update(erp_line=line['НомерСтроки'], specification_ref=spec_ref,
@@ -433,7 +452,7 @@ def __read_erp_budget(query, report, api, minute_unit_specs=()):
             audit['labor_rows'].append(entry)
             try:
                 __allocate_erp_row(row, scale, by_stage, by_work, budget, entry,
-                                 legacy_minutes=code in minute_unit_specs)
+                                 legacy_minutes=code in Constants.OUTPLAN_ALERT_MINUTE_UNIT_SPECIFICATIONS)
             except (ValueError, KeyError, TypeError) as error:
                 entry.update(status='blocked', reason=str(error))
                 report['issues'].append({'erp_labor_row': row.get('НомерСтроки'), 'specification': code,
@@ -447,8 +466,8 @@ def __read_erp_budget(query, report, api, minute_unit_specs=()):
     return budget, 'РС 1С ' + ', '.join(sorted(codes))
 
 
-def __erp_specification(api, ref, code, acceptance):
-    meta = __erp_rows(api, '''ВЫБРАТЬ РС.Код КАК Код,РС.Наименование КАК Наименование,
+def __erp_specification(ref, code, acceptance):
+    meta = __erp_rows('''ВЫБРАТЬ РС.Код КАК Код,РС.Наименование КАК Наименование,
         РС.Статус КАК Статус,РС.ПометкаУдаления КАК ПометкаУдаления,
         РС.ЭтоГруппа КАК ЭтоГруппа,РС.НачалоДействия КАК НачалоДействия,
         РС.КонецДействия КАК КонецДействия,РС.ВерсияДанных КАК ВерсияДанных,
@@ -471,7 +490,7 @@ def __erp_specification(api, ref, code, acceptance):
         raise ValueError(f'РС {code}: дата утверждения заявки вне периода действия')
     if not __number(header['БазовоеКоличество']):
         raise ValueError(f'РС {code}: отсутствует базовое количество выпуска')
-    labor = __erp_rows(api, '''ВЫБРАТЬ Т.НомерСтроки КАК НомерСтроки,
+    labor = __erp_rows('''ВЫБРАТЬ Т.НомерСтроки КАК НомерСтроки,
         Т.Количество КАК Количество,Т.Этап.Наименование КАК Этап,
         Т.ВидРабот.Наименование КАК ВидРабот,
         ПРЕДСТАВЛЕНИЕ(УНИКАЛЬНЫЙИДЕНТИФИКАТОР(Т.ВидРабот.Ссылка)) КАК ВидРаботRef,
@@ -594,15 +613,15 @@ def __message_text(report):
     return '\n'.join(lines)
 
 
-def evaluate(query, api, request_id, as_of, minute_unit_specs):
-    report, base, before, batch = __calculate(query, request_id, as_of)
+def __evaluate(request_id):
+    report, base, before, batch = __calculate(request_id, datetime.now())
     report['mes_full'] = __stage_result(sum(base.values()), sum(before.values()), sum(batch.values()), sum(base.values()))
     report['mes_stages'] = {key: __stage_result(base[key], before[key], batch[key], base[key])
                            for key in sorted(set(base) | set(before) | set(batch))}
     if report['issues']:
         return report
     try:
-        budget, label = __read_erp_budget(query, report, api, minute_unit_specs)
+        budget, label = __read_erp_budget(report)
         report['comparison'] = {'kind': 'erp_budget', 'source': label}
         report['stages'], report['total'] = __compare_erp(report, base, before, batch, budget)
         if report['total']['budget_minutes'] <= 0 or sum(batch.values()) <= 0:
@@ -616,297 +635,145 @@ def evaluate(query, api, request_id, as_of, minute_unit_specs):
     return report
 
 
-LOGGER = logging.getLogger(__name__)
-SEND_TIMEOUT = (5, 20)
+def __debug_text(report):
+    order = report['order']
+    lines = [f"МЕС · диагностика · {order['pu']} ({order['year']}) · заявка №{report['request_id']}",
+             f"{report['comparison']['source']} · порог {MIN_EXCESS_PERCENT:g}%."]
+    for row in [*report['stages'].values(), dict(report['total'], name='Итого по сопоставленным этапам')]:
+        lines.append(f"{row['name']} · план {hours(row['plan_minutes'])} · "
+                     f"прежние допы {hours(row['previous_extra_minutes'])} · "
+                     f"заявка {hours(row['request_minutes'])} · лимит {hours(row['budget_minutes'])} · "
+                     f"прогноз {hours(row['forecast_minutes'])} · {row['percent']:+.2f}%")
+    excluded = report['erp']['mes_fields_without_erp_budget']
+    if excluded:
+        names = ', '.join(row['name'] for row in excluded.values())
+        lines.append(f'Этапы без лимита РС 1С · {names}.')
+    previous = [str(row['request_id']) for row in report['requests']
+                if row['status_in_calculation'] == 'included' and row['request_id'] != report['request_id']]
+    if previous:
+        ids = ', '.join(previous[:12])
+        remaining = f' и ещё {len(previous) - 12}' if len(previous) > 12 else ''
+        lines.append(f'Учтённые прежние заявки · {ids}{remaining}.')
+    ignored = sum(row['status_in_calculation'] != 'included' for row in report['requests'])
+    lines.append(f'Заявки вне расчёта · {ignored}.')
+    override = {row['specification_code'] for row in report['erp']['labor_rows'] if row.get('unit_conversion')}
+    if override:
+        lines.append('ОКЕИ 560 прочитана как минуты МЕС для РС ' + ', '.join(sorted(override)) + '.')
+    return '\n'.join(lines)
 
 
-@dataclass(frozen=True)
-class AlertSettings:
-    mode: str
-    debug_user_id: int
-    prod_chat_id: str
-    minute_specs: frozenset[str]
+def __encode(value):
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if isinstance(value, (UUID, Decimal)):
+        return str(value)
+    raise TypeError(f'Неподдерживаемое значение диагностики: {type(value).__name__}')
 
 
-class __Alerts:
-    def __init__(self, mode=None):
-        from . import Cust_SQLite, api_erp_commands
-        from .Cust_config import Config
+def __preview(request_id):
+    try:
+        return __evaluate(request_id)
+    except Exception as error:
+        reason = str(error) if type(error) is ValueError else type(error).__name__
+        return {'request_id': request_id, 'issues': [{'reason': reason}]}
 
-        self.settings = self.__settings(mode)
-        project = Config.project
-        self.__sql = Cust_SQLite.custom_request_c
-        self.__database = project.db_naryad
-        self.__attached = (project.db_kplan, project.db_resxml, project.db_users)
-        self.__api = api_erp_commands
 
-    @staticmethod
-    def __settings(mode):
-        mode = mode or Constants.OUTPLAN_ALERT_MODE
-        if mode not in {'off', 'dev', 'prod'}:
-            raise ValueError('Допустимые OUTPLAN_ALERT_MODE: off, dev, prod')
+def __describe(report):
+    if report['issues']:
+        return '\n'.join(issue['reason'] for issue in report['issues'])
+    if report['notification']['eligible']:
+        return '\n\n'.join((__debug_text(report), report['message']))
+    return f'Порог {MIN_EXCESS_PERCENT:g}% не достигнут.'
+
+
+def __send(send, recipient, message, request_id):
+    try:
+        message_id = send(recipient, message, timeout=SEND_TIMEOUT)
+        if type(message_id) is int and message_id > 0:
+            return message_id
+        LOGGER.warning('Битрикс24 не подтвердил уведомление по заявке %s', request_id)
+    except Exception as error:
+        LOGGER.warning('Уведомление по заявке %s · %s', request_id, type(error).__name__)
+    return None
+
+
+def __notify(report, mode):
+    if not report.get('notification', {}).get('eligible') or mode not in {'dev', 'prod'}:
+        return {}
+
+    from .Cust_b24 import B24Sender
+
+    request_id = report['request_id']
+    target = next(row for row in report['requests'] if row['request_id'] == request_id)
+    current = CSQ.custom_request_c(Servers.db_naryad, '''SELECT "Утверждено", "Номер_нов_мк"
+        FROM jur_vnepl WHERE "Пномер"=? AND "Статус"='Принято' AND COALESCE(code_category,0)<>18''',
+        list_of_lists_c=[[request_id]], rez_dict=True, one=True, debug=False)
+    if (not current or timestamp(current['Утверждено']) != timestamp(report['approval'])
+            or current['Номер_нов_мк'] != target['extra_card']):
+        return {}
+
+    sender = B24Sender()
+    if mode == 'dev':
         user = Constants.OUTPLAN_ALERT_DEBUG_USER_ID
         if type(user) is not int or user <= 0:
             raise ValueError('OUTPLAN_ALERT_DEBUG_USER_ID должен быть положительным ID пользователя')
-        chat = Constants.OUTPLAN_ALERT_PROD_CHAT_ID
-        if mode == 'prod' and (not isinstance(chat, str) or not re.fullmatch(r'chat[1-9]\d*', chat)):
-            raise ValueError('Для prod требуется OUTPLAN_ALERT_PROD_CHAT_ID в формате chat123')
-        return AlertSettings(mode, user, chat if mode == 'prod' else '',
-                             Constants.OUTPLAN_ALERT_MINUTE_UNIT_SPECIFICATIONS)
+        debug_id = __send(sender.send_msg_to_user, user, __debug_text(report), request_id)
+        user_id = __send(sender.send_msg_to_user, user, report['message'], request_id)
+        return {'debug_id': debug_id, 'user_id': user_id}
 
-    @staticmethod
-    def __encode(value):
-        if isinstance(value, (date, datetime)):
-            return value.isoformat()
-        if isinstance(value, (UUID, Decimal)):
-            return str(value)
-        raise TypeError(f'Неподдерживаемое значение диагностики: {type(value).__name__}')
-
-    @classmethod
-    def __report_json(cls, report):
-        return json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False, default=cls.__encode)
-
-    @staticmethod
-    def __debug_text(report):
-        order = report['order']
-        lines = [f"МЕС · диагностика · {order['pu']} ({order['year']}) · заявка №{report['request_id']}",
-                 f"{report['comparison']['source']} · порог {MIN_EXCESS_PERCENT:g}%."]
-        for row in [*report['stages'].values(), dict(report['total'], name='Итого по сопоставленным этапам')]:
-            lines.append(f"{row['name']} · план {hours(row['plan_minutes'])} · "
-                         f"прежние допы {hours(row['previous_extra_minutes'])} · "
-                         f"заявка {hours(row['request_minutes'])} · лимит {hours(row['budget_minutes'])} · "
-                         f"прогноз {hours(row['forecast_minutes'])} · {row['percent']:+.2f}%")
-        excluded = report['erp']['mes_fields_without_erp_budget']
-        if excluded:
-            names = ', '.join(row['name'] for row in excluded.values())
-            lines.append(f'Этапы без лимита РС 1С · {names}.')
-        previous = [str(row['request_id']) for row in report['requests']
-                    if row['status_in_calculation'] == 'included' and row['request_id'] != report['request_id']]
-        if previous:
-            ids = ', '.join(previous[:12])
-            remaining = f' и ещё {len(previous) - 12}' if len(previous) > 12 else ''
-            lines.append(f'Учтённые прежние заявки · {ids}{remaining}.')
-        ignored = sum(row['status_in_calculation'] != 'included' for row in report['requests'])
-        lines.append(f'Заявки вне расчёта · {ignored}. Полный разбор сохранён в журнале МЕС.')
-        override = {row['specification_code'] for row in report['erp']['labor_rows'] if row.get('unit_conversion')}
-        if override:
-            lines.append('ОКЕИ 560 прочитана как минуты МЕС для РС ' + ', '.join(sorted(override)) + '.')
-        return '\n'.join(lines)
-
-    def __rows(self, sql, params=(), *, attach=False):
-        attached = self.__attached if attach else ()
-        rows = self.__sql(self.__database, sql.strip(), list_of_lists_c=[list(params)],
-                          attach_dbs=attached, rez_dict=True, debug=False)
-        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
-            raise ValueError('Шлюз МЕС не вернул строки запроса')
-        return rows
-
-    def __calc_read(self, sql, params=()):
-        return self.__rows(sql, params, attach=True)
-
-    def install(self):
-        result = self.__sql(self.__database, '''CREATE TABLE IF NOT EXISTS powerz_outplan_alert (
-            request_id BIGINT NOT NULL, mode TEXT NOT NULL, approved_at TEXT NOT NULL,
-            status TEXT NOT NULL DEFAULT 'pending', debug_to BIGINT NOT NULL, prod_chat TEXT NOT NULL,
-            debug_body TEXT, user_body TEXT, report_json TEXT, debug_id BIGINT, user_id BIGINT,
-            in_flight TEXT, error TEXT, PRIMARY KEY (request_id, mode)
-        )''', debug=False)
-        if result is not True:
-            raise ValueError('Шлюз МЕС не подтвердил установку журнала')
-
-    def __approval(self, request_id):
-        rows = self.__rows('''SELECT DISTINCT CAST(j."Утверждено" AS TEXT) AS approved_at
-            FROM jur_vnepl j JOIN mk m ON m."Пномер"=j."МК" JOIN plan p ON p."Пномер"=m."НомКплан"
-            WHERE j."Пномер"=? AND j."Статус"='Принято' AND p.poki=0
-              AND COALESCE(j.code_category,0)<>18''', (request_id,), attach=True)
-        return rows[0]['approved_at'] if len(rows) == 1 else None
-
-    def register(self, request_id, expected_approval=None):
-        approved_at = self.__approval(request_id)
-        recorded = timestamp(approved_at)
-        if recorded is None or (expected_approval is not None and recorded != timestamp(expected_approval)):
-            return False
-        self.__rows('''INSERT INTO powerz_outplan_alert(request_id,mode,approved_at,debug_to,prod_chat)
-            VALUES (?,?,?,?,?) ON CONFLICT(request_id,mode) DO UPDATE SET
-            approved_at=excluded.approved_at, status='pending', debug_to=excluded.debug_to,
-            prod_chat=excluded.prod_chat, debug_body=NULL, user_body=NULL, report_json=NULL, error=NULL
-            WHERE powerz_outplan_alert.approved_at<>excluded.approved_at
-              AND powerz_outplan_alert.status IN ('pending','ready','below_threshold')
-              AND powerz_outplan_alert.debug_id IS NULL AND powerz_outplan_alert.user_id IS NULL
-            RETURNING request_id''', (request_id, self.settings.mode, approved_at,
-                                       self.settings.debug_user_id, self.settings.prod_chat_id))
-        return True
-
-    def resume_for_card(self, card_id):
-        rows = self.__rows('''SELECT DISTINCT a.request_id,a.approved_at
-            FROM mk saved JOIN "пл_оуп" pu_saved ON pu_saved."НомПл"=saved."НомКплан"
-            JOIN "пл_оуп" pu_order ON pu_order."Пномер_ЗП"=pu_saved."Пномер_ЗП"
-            JOIN mk base_mk ON base_mk."НомКплан"=pu_order."НомПл"
-            JOIN jur_vnepl j ON j."МК"=base_mk."Пномер"
-            JOIN powerz_outplan_alert a ON a.request_id=j."Пномер"
-            WHERE saved."Пномер"=? AND saved."Тип" IN (2,5) AND a.mode=?
-              AND a.status IN ('pending','ready') AND j."Статус"='Принято'
-            ORDER BY a.approved_at,a.request_id''', (int(card_id), self.settings.mode), attach=True)
-        for row in rows:
-            self.process(row['request_id'])
-
-    def journal(self, request_id):
-        rows = self.__rows('SELECT * FROM powerz_outplan_alert WHERE request_id=? AND mode=?',
-                           (request_id, self.settings.mode))
-        return rows[0] if rows else None
-
-    def preview(self, request_id):
-        try:
-            return evaluate(self.__calc_read, self.__api, request_id, datetime.now(), self.settings.minute_specs)
-        except Exception as error:
-            reason = str(error) if type(error) is ValueError else type(error).__name__
-            return {'request_id': request_id, 'issues': [{'reason': reason}]}
-
-    def process(self, request_id):
-        row = self.journal(request_id)
-        if not row or row['status'] not in {'pending', 'ready'} or self.__approval(request_id) != row['approved_at']:
-            return
-        status = row['status']
-        if status == 'pending':
-            report = self.preview(request_id)
-            diagnostic = body = None
-            status = 'pending'
-            if not report['issues']:
-                status = 'below_threshold'
-                if report['notification']['eligible']:
-                    status, body = 'ready', report['message']
-                    if row['mode'] == 'dev':
-                        diagnostic = self.__debug_text(report)
-            saved = self.__rows('''UPDATE powerz_outplan_alert SET status=?,report_json=?,debug_body=?,user_body=?
-                WHERE request_id=? AND mode=? AND approved_at=? AND status='pending' RETURNING request_id''',
-                (status, self.__report_json(report), diagnostic, body, request_id, row['mode'], row['approved_at']))
-            if not saved:
-                return
-        if status == 'ready':
-            self.__deliver(request_id, row['mode'])
-
-    def export(self, report, destination):
-        destination.write_text(self.__report_json(report) + '\n', encoding='utf-8')
-
-    def describe(self, report):
-        if report['issues']:
-            return '\n'.join(issue['reason'] for issue in report['issues'])
-        if report['notification']['eligible']:
-            return '\n\n'.join((self.__debug_text(report), report['message']))
-        return f'Порог {MIN_EXCESS_PERCENT:g}% не достигнут.'
-
-    def __deliver(self, request_id, mode):
-        from .Cust_b24 import B24Sender
-
-        sender = B24Sender()
-        for purpose in (('debug', 'user') if mode == 'dev' else ('user',)):
-            id_field = {'debug': 'debug_id', 'user': 'user_id'}[purpose]
-            rows = self.__rows(f'''UPDATE powerz_outplan_alert SET status='sending', in_flight=?
-                WHERE request_id=? AND mode=? AND status='ready' AND {id_field} IS NULL
-                  AND prod_chat=?
-                  AND EXISTS (SELECT 1 FROM jur_vnepl j WHERE j."Пномер"=powerz_outplan_alert.request_id
-                    AND j."Статус"='Принято' AND COALESCE(j.code_category,0)<>18
-                    AND CAST(j."Утверждено" AS TEXT)=powerz_outplan_alert.approved_at)
-                RETURNING debug_to,prod_chat,debug_body,user_body''',
-                (purpose, request_id, mode, self.settings.prod_chat_id))
-            if not rows:
-                current = self.journal(request_id)
-                if purpose == 'debug' and current and current['debug_id']:
-                    continue
-                return
-            row = rows[0]
-            try:
-                if mode == 'dev':
-                    message_id = sender.send_msg_to_user(row['debug_to'], row[f'{purpose}_body'], timeout=SEND_TIMEOUT)
-                else:
-                    message_id = sender.send_msg_by_chat_id(row['prod_chat'], row['user_body'], timeout=SEND_TIMEOUT)
-                if type(message_id) is not int or message_id <= 0:
-                    raise ValueError('Битрикс24 не подтвердил ID сообщения')
-            except Exception as error:
-                self.__rows('''UPDATE powerz_outplan_alert SET status='unconfirmed', error=?
-                    WHERE request_id=? AND mode=? AND status='sending' AND in_flight=? RETURNING request_id''',
-                    (type(error).__name__, request_id, mode, purpose))
-                LOGGER.warning('Доставка %s по заявке %s требует сверки в Битрикс24', purpose, request_id)
-                return
-            status = 'ready' if purpose == 'debug' else 'sent'
-            self.__rows(f'''UPDATE powerz_outplan_alert SET {id_field}=?, status=?, in_flight=NULL
-                WHERE request_id=? AND mode=? AND status='sending' AND in_flight=? RETURNING request_id''',
-                (message_id, status, request_id, mode, purpose))
+    chat = Constants.OUTPLAN_ALERT_PROD_CHAT_ID
+    if not isinstance(chat, str) or not re.fullmatch(r'chat[1-9]\d*', chat):
+        raise ValueError('Для prod требуется OUTPLAN_ALERT_PROD_CHAT_ID в формате chat123')
+    return {'user_id': __send(sender.send_msg_by_chat_id, chat, report['message'], request_id)}
 
 
-def __run_action(action, identifier):
+def __notify_request(request_id, mode):
     try:
-        action(identifier)
+        report = __evaluate(request_id)
+        if report['issues']:
+            LOGGER.info('Расчёт внеплана по заявке %s · %s', request_id, __describe(report))
+        else:
+            __notify(report, mode)
     except Exception as error:
-        LOGGER.error('Пауэрз · уведомления о внеплане · %s · %s', identifier, type(error).__name__)
-
-
-def __start_action(action, identifier):
-    Thread(target=__run_action, args=(action, identifier), name='powerz-outplan-alert', daemon=False).start()
+        LOGGER.warning('Уведомление по заявке %s · %s', request_id, type(error).__name__)
 
 
 def on_approval(row):
-    if not isinstance(row, dict) or row.get('Статус') != 'Принято' or not row.get('Утверждено') or row.get('code_category') == 18:
+    mode = Constants.OUTPLAN_ALERT_MODE
+    if mode not in {'dev', 'prod'} or not isinstance(row, dict):
         return
-    request_id = row['Пномер']
-
-    def register_and_process(identifier):
-        alerts = __Alerts()
-        if alerts.settings.mode != 'off' and alerts.register(identifier, row['Утверждено']):
-            __start_action(alerts.process, identifier)
-
-    __run_action(register_and_process, request_id)
-
-
-def on_card_saved(card_id):
-    if not card_id:
+    if row.get('Статус') != 'Принято' or not row.get('Утверждено') or row.get('code_category') == 18:
         return
-
-    def resume(identifier):
-        alerts = __Alerts()
-        if alerts.settings.mode != 'off':
-            __start_action(alerts.resume_for_card, identifier)
-
-    __run_action(resume, card_id)
+    if not __integer(row.get('Номер_нов_мк')):
+        return
+    Thread(target=__notify_request, args=(row['Пномер'], mode), name='outplan-alert', daemon=True).start()
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Уведомления Пауэрза по согласованному внеплану')
     parser.add_argument('--mode', choices=('dev',), help='Режим dev для этого запуска')
-    action = parser.add_mutually_exclusive_group(required=True)
-    action.add_argument('--install', action='store_true', help='Создать журнал через шлюз МЕС')
-    action.add_argument('--request', type=int, help='Проверить принятую заявку')
+    parser.add_argument('--request', type=int, required=True, help='Проверить принятую заявку')
     parser.add_argument('--send', action='store_true', help='Отправить пару сообщений в dev')
-    parser.add_argument('--retry', action='store_true', help='Продолжить уже зарегистрированный расчёт')
-    parser.add_argument('--journal', action='store_true', help='Выгрузить сохранённый разбор и результат доставки')
     args = parser.parse_args(argv)
-    if sum((args.send, args.retry, args.journal)) > 1 or (args.install and (args.send or args.retry or args.journal)):
-        parser.error('--send, --retry и --journal используются по одному с --request')
-    alerts = __Alerts(args.mode)
-    if args.install:
-        alerts.install()
-        print('Журнал уведомлений МЕС готов.')
-        return
-    if args.send and alerts.settings.mode != 'dev':
+    mode = args.mode or Constants.OUTPLAN_ALERT_MODE
+    if args.send and mode != 'dev':
         parser.error('Для ручной отправки добавь --mode dev')
-    if (args.retry or args.journal) and alerts.settings.mode == 'off':
-        parser.error('Для работы с пилотным журналом добавь --mode dev')
-    if args.retry or (args.send and alerts.register(args.request)):
-        alerts.process(args.request)
-    if args.send or args.retry or args.journal:
-        report = alerts.journal(args.request)
-        if not report:
-            print('Заявка отсутствует в журнале выбранного режима.')
-            return
-        report['calculation'] = json.loads(report.pop('report_json') or 'null')
-        print(f"Статус {report['status']}, ID разбора {report['debug_id']}, ID уведомления {report['user_id']}")
-        suffix = alerts.settings.mode
-    else:
-        report = alerts.preview(args.request)
-        print(alerts.describe(report))
-        suffix = 'preview'
+
+    report = __preview(args.request)
+    print(__describe(report))
+    if args.send:
+        try:
+            report['delivery'] = __notify(report, mode)
+        except Exception as error:
+            report['delivery'] = {'error': type(error).__name__}
+            print(f"Отправка по заявке {args.request} · {report['delivery']['error']}")
+        for field, title in (('debug_id', 'ID разбора'), ('user_id', 'ID уведомления')):
+            if field in report['delivery']:
+                print(f"{title} · {report['delivery'][field] or 'не подтверждено'}")
+    suffix = 'dev' if args.send else 'preview'
     destination = Path(f'outplan_{args.request}_{suffix}.json')
-    alerts.export(report, destination)
+    destination.write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False, default=__encode) + '\n',
+                           encoding='utf-8')
     print(destination.resolve())
 
 

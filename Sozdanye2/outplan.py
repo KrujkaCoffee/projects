@@ -7,7 +7,7 @@ import project_cust_38.Cust_Qt as CQT
 import project_cust_38.Cust_Functions as F
 import project_cust_38.Cust_SQLite  as CSQ
 import project_cust_38.Cust_mes as CMS
-from project_cust_38 import outplan_alert
+from project_cust_38 import Constants, outplan_alert
 
 from project_cust_38.Cust_config import Config as CFG
 
@@ -382,10 +382,18 @@ def apply_row_technolog(self:mywindow):
            return
     tmp = [dict_row['Статус'],dict_row['Журнал_замеч_номер'],dict_row['Номер_нов_мк']]
     snum = int(dict_row['Пномер'])
-    new_row = CSQ.custom_request_c(self.db_naryd,f"""UPDATE jur_vnepl SET  (Статус, Журнал_замеч_номер,Номер_нов_мк)
-   = ({CSQ.questions_for_mask(tmp)}) WHERE Пномер == {snum} RETURNING *""",list_of_lists_c=tmp, rez_dict=True, one=True)
-    if CFG.place.poki == 0 and new_row and new_row['Статус'] == 'Принято':
-        outplan_alert.on_card_saved(new_row['Номер_нов_мк'])
+    update = '''UPDATE jur_vnepl SET ("Статус","Журнал_замеч_номер","Номер_нов_мк")=(?,?,?) WHERE "Пномер"=?'''
+    params = [[*tmp, snum]]
+    linked = None
+    if (CFG.place.poki == 0 and Constants.OUTPLAN_ALERT_MODE in {'dev', 'prod'}
+            and tmp[0] == 'Принято' and tmp[2] != '0'):
+        linked = CSQ.custom_request_c(self.db_naryd, update + '''
+            AND "Статус"='Принято' AND COALESCE(CAST("Номер_нов_мк" AS TEXT),'0') IN ('0','') RETURNING *''',
+            list_of_lists_c=params, rez_dict=True, one=True)
+    new_row = linked or CSQ.custom_request_c(self.db_naryd, update + ' RETURNING *',
+                                             list_of_lists_c=params, rez_dict=True, one=True)
+    if linked:
+        outplan_alert.on_approval(linked)
 
     apply_otk_after_confirm(new_row['Кплан_номер'], new_row['code_category'], new_row['Номер_внепланового_наряда'])
     if dict_row['Номер_внепланового_наряда'] != '0':
