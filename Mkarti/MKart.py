@@ -15,7 +15,7 @@ from mk_gui import Ui_MainWindow  # импорт нашего сгенериро
 import sys
 import project_cust_38.Cust_SQLite as CSQ
 import project_cust_38.Cust_mes as CMS
-from project_cust_38 import powerz_outplan_alert
+from project_cust_38 import outplan_alert
 import project_cust_38.Cust_Excel as CEX
 import project_cust_38.Zamechaniya as ZMCH
 import obespechenie as OBSP
@@ -1590,7 +1590,7 @@ class mywindow(QtWidgets.QMainWindow):
             saved = CSQ.custom_request_c(self.db_resxml, f'''UPDATE res SET data = ? WHERE "Номер_мк" = ?;''',
                                          list_of_lists_c=[blob, int(nom_mk)])
             if saved:
-                powerz_outplan_alert.on_card_saved(nom_mk)
+                outplan_alert.on_card_saved(nom_mk)
 
         if self.ui.tabWidget_5.currentIndex() == CQT.number_table_by_name_c(self.ui.tabWidget_5, 'XML'):
             if not CQT.msgboxgYN(f'ТОчно внести правку?'):
@@ -3876,7 +3876,7 @@ class mywindow(QtWidgets.QMainWindow):
                 'Ошибки МК'
             )
             CQT.msgbox('Ресурсная успешно добавлена')
-        powerz_outplan_alert.on_card_saved(nom_tek_mk)
+        outplan_alert.on_card_saved(nom_tek_mk)
 
     @CQT.onerror
     def create_and_add_res_to_mk(self):
@@ -5821,7 +5821,7 @@ SELECT
                                           'UPDATE jur_vnepl SET "Номер_нов_мк"=? WHERE "Пномер"=? RETURNING "Пномер"',
                                           list_of_lists_c=[[int(nom), nom_jur_vnepl]], rez_dict=True, one=True)
             if saved_res and linked:
-                powerz_outplan_alert.on_card_saved(nom)
+                outplan_alert.on_card_saved(nom)
 
         # nom = str(CSQ.find_in_db_c(self.bd_naryad, 'mk',{'Дата':data_sozd},['Пномер'])[0][0])
         if self.ui.tabWidget_2.currentIndex() == 0:

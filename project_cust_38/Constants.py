@@ -171,4 +171,7 @@ class Servers(metaclass=_ClassDict):
 
 CFG = CFG() # Замена глобального имени класса
 
-
+OUTPLAN_ALERT_MODE = 'off'
+OUTPLAN_ALERT_DEBUG_USER_ID = 3076
+OUTPLAN_ALERT_PROD_CHAT_ID = ''
+OUTPLAN_ALERT_MINUTE_UNIT_SPECIFICATIONS = frozenset({'00-066479', '00-072585'})
