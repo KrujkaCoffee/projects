@@ -106,7 +106,7 @@ class ExecutorConfig:
     """Настройки process-local пула и защитных таймаутов.
     """
 
-    conninfo: str = "postgresql://mes_admin:Adr1959967!@192.168.100.135:5432/postgres"
+    conninfo: str = "postgresql://mes_admin:Adr1959967!@srv-mes:5432/postgres"
     application_name: str = "mes-client"
     min_size: int = 0
     max_size: int = 1

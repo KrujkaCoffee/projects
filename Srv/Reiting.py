@@ -2892,81 +2892,81 @@ while True:
             update_secrets_b24()
 
         if t10m.is_due_and_consume():
-            print(f'#==={F.now()}====#')
-            print(f'Расчет производительности')
+            def calc_productivity():
+                # export_data_for_excel_plan()
 
-            # export_data_for_excel_plan()
+                # VIR.conversion_file_from_zp_into_picle_c('O:\Производство Powerz\Отдел управления\табель УРВ' + F.sep() + 'employeeFOT.txt',
+                #                               F.scfg('BDact') + F.sep() + 'tmp_empl_fant.pickle')
 
-            # VIR.conversion_file_from_zp_into_picle_c('O:\Производство Powerz\Отдел управления\табель УРВ' + F.sep() + 'employeeFOT.txt',
-            #                               F.scfg('BDact') + F.sep() + 'tmp_empl_fant.pickle')
+                metka = 'подготовка расчета производительности '
+                itog, metka, dict_masters = CMS.calc_productivity_c(data, db_users, db_naryad, db_act, db_kplan, DICT_EMPLOEE,
+                                                                    DICT_PRICE_BRAK, CALC_BASE_ONLY_PREM=True,
+                                                                    podrazdelenie='Сборочный цех Производства',
+                                                                    organization='Пауэрз')
 
-            metka = 'подготовка расчета производительности '
-            itog, metka, dict_masters = CMS.calc_productivity_c(data, db_users, db_naryad, db_act, db_kplan, DICT_EMPLOEE,
-                                                                DICT_PRICE_BRAK, CALC_BASE_ONLY_PREM=True,
-                                                                podrazdelenie='Сборочный цех Производства',
-                                                                organization='Пауэрз')
+                if itog == '':
+                    print(f'Ошибка {metka}')
+                    return
+                [_.pop('Сет_нарядов', None) for _ in itog]
+                itog_wo_set_nar = itog
+                F.write_json_c(itog_wo_set_nar, r"Z:\Data\Virabotka_sbdn.json", False)
 
-            if itog == '':
-                print(f'Ошибка {metka}')
-                continue
-            [_.pop('Сет_нарядов', None) for _ in itog]
-            itog_wo_set_nar = itog
-            F.write_json_c(itog_wo_set_nar, r"Z:\Data\Virabotka_sbdn.json", False)
+                # arr_msg = F.open_file_c(r"Z:\ProdSoft\Data\Создание\Data\Msg_tel.txt",utf8=True)
+                list_masters_brak = [[dict_masters[_]['Подразделение'], _, str(round(dict_masters[_]['Вычет']))] for _ in
+                                     dict_masters.keys()]
+                list_masters_brak.insert(0, ['Подразделение', 'ФИО', 'Вычет, %'])
+                F.write_json_c(list_masters_brak, r"Z:\Data\msg_sbdn.json", False)
+                arr_msg = F.list_txt_table_c(list_masters_brak)
 
-            # arr_msg = F.open_file_c(r"Z:\ProdSoft\Data\Создание\Data\Msg_tel.txt",utf8=True)
-            list_masters_brak = [[dict_masters[_]['Подразделение'], _, str(round(dict_masters[_]['Вычет']))] for _ in
-                                 dict_masters.keys()]
-            list_masters_brak.insert(0, ['Подразделение', 'ФИО', 'Вычет, %'])
-            F.write_json_c(list_masters_brak, r"Z:\Data\msg_sbdn.json", False)
-            arr_msg = F.list_txt_table_c(list_masters_brak)
+                XML_mssg = []
+                XML_mssg.append('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
+                XML_mssg.append('<Root xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">')
+                for i in arr_msg:
+                    XML_mssg.append('        <msg>' + i + "</msg>")
+                XML_mssg.append('</Root>')
+                F.write_file_c(r"Z:\Data\msg_sbdn.xml", XML_mssg, '', False, True)
+                F.write_file_c(r"O:\Журналы и графики\Ведомости для передачи\msg_sbdn.xml", XML_mssg, '', False, True)
+                try:
+                    F.write_file_c(r"C:\DB_srv\msg_sbdn.xml", XML_mssg, '', False, True)
+                except:
+                    print(fr'Ошибка выгрузки C:\DB_srv\msg_sbdn.xml')
+                    pass
 
-            XML_mssg = []
-            XML_mssg.append('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
-            XML_mssg.append('<Root xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">')
-            for i in arr_msg:
-                XML_mssg.append('        <msg>' + i + "</msg>")
-            XML_mssg.append('</Root>')
-            F.write_file_c(r"Z:\Data\msg_sbdn.xml", XML_mssg, '', False, True)
-            F.write_file_c(r"O:\Журналы и графики\Ведомости для передачи\msg_sbdn.xml", XML_mssg, '', False, True)
-            try:
-                F.write_file_c(r"C:\DB_srv\msg_sbdn.xml", XML_mssg, '', False, True)
-            except:
-                print(fr'Ошибка выгрузки C:\DB_srv\msg_sbdn.xml')
-                pass
+                metka = 'формировка таблицы'
+                XML = []
+                XML.append('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
+                XML.append('<Root xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">')
+                XML.append("<date>" + F.now("%d.%m.%Y %H:%M:%S") + "</date>")
+                spis_isp_kol = ['fio', 'dol', 'prc', 'e_prc']
+                for i in range(len(itog_wo_set_nar)):
+                    XML.append('    <Emploe>')
+                    if itog_wo_set_nar[i]["Итог"] < 300:
+                        XML.append('        <' + spis_isp_kol[
+                            0] + '>' + f'{str(itog_wo_set_nar[i]["ФИО"])}            (Итог {str(itog_wo_set_nar[i]["Итог"])}%)</{spis_isp_kol[0]}>')
+                        XML.append(
+                            '        <' + spis_isp_kol[1] + '>' + str(itog_wo_set_nar[i]["Должность"]) + "</" + spis_isp_kol[
+                                1] + ">")
+                        XML.append(
+                            '        <' + spis_isp_kol[2] + '>' + str(itog_wo_set_nar[i]["кг."]) + "</" + spis_isp_kol[2] + ">")
+                        XML.append(
+                            '        <' + spis_isp_kol[3] + '>' + str(round(F.valm(itog_wo_set_nar[i]['Брак']), 1)) + "</" +
+                            spis_isp_kol[3] + ">")
+                    XML.append('    </Emploe>')
+                XML.append('</Root>')
+                F.write_file_c(r"Z:\Data\Virabotka_sbdn.xml", XML, '', False, True)
+                # F.write_file_c(r"Z:\Data\Virabotka_sbdn.txt",itog_wo_set_nar,'|')
+                F.write_file_c(r"O:\Журналы и графики\Ведомости для передачи\Virabotka_sbdn.xml", XML, '', False, True)
+                try:
+                    F.write_file_c(r"C:\DB_srv\Virabotka_sbdn.xml", XML, '', False, True)
+                except:
+                    print(fr'Ошибка выгрузки C:\DB_srv\Virabotka_sbdn.xml')
+                    pass
+                # F.write_file_c(r"O:\Журналы и графики\Ведомости для передачи\Virabotka_sbdn.txt",itog_wo_set_nar,'|')
 
-            metka = 'формировка таблицы'
-            XML = []
-            XML.append('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
-            XML.append('<Root xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">')
-            XML.append("<date>" + F.now("%d.%m.%Y %H:%M:%S") + "</date>")
-            spis_isp_kol = ['fio', 'dol', 'prc', 'e_prc']
-            for i in range(len(itog_wo_set_nar)):
-                XML.append('    <Emploe>')
-                if itog_wo_set_nar[i]["Итог"] < 300:
-                    XML.append('        <' + spis_isp_kol[
-                        0] + '>' + f'{str(itog_wo_set_nar[i]["ФИО"])}            (Итог {str(itog_wo_set_nar[i]["Итог"])}%)</{spis_isp_kol[0]}>')
-                    XML.append(
-                        '        <' + spis_isp_kol[1] + '>' + str(itog_wo_set_nar[i]["Должность"]) + "</" + spis_isp_kol[
-                            1] + ">")
-                    XML.append(
-                        '        <' + spis_isp_kol[2] + '>' + str(itog_wo_set_nar[i]["кг."]) + "</" + spis_isp_kol[2] + ">")
-                    XML.append(
-                        '        <' + spis_isp_kol[3] + '>' + str(round(F.valm(itog_wo_set_nar[i]['Брак']), 1)) + "</" +
-                        spis_isp_kol[3] + ">")
-                XML.append('    </Emploe>')
-            XML.append('</Root>')
-            F.write_file_c(r"Z:\Data\Virabotka_sbdn.xml", XML, '', False, True)
-            # F.write_file_c(r"Z:\Data\Virabotka_sbdn.txt",itog_wo_set_nar,'|')
-            F.write_file_c(r"O:\Журналы и графики\Ведомости для передачи\Virabotka_sbdn.xml", XML, '', False, True)
-            try:
-                F.write_file_c(r"C:\DB_srv\Virabotka_sbdn.xml", XML, '', False, True)
-            except:
-                print(fr'Ошибка выгрузки C:\DB_srv\Virabotka_sbdn.xml')
-                pass
-            # F.write_file_c(r"O:\Журналы и графики\Ведомости для передачи\Virabotka_sbdn.txt",itog_wo_set_nar,'|')
+                # CMS.list_calc_tehnologs(F.bdcfg('Naryad'),F.bdcfg('BD_users'),F.bdcfg('db_resxml'),BD_dse) #Отключено жо момента как нач ТО доработает методу управления выработкой( обрабатывается в модуле ТК )
 
-            # CMS.list_calc_tehnologs(F.bdcfg('Naryad'),F.bdcfg('BD_users'),F.bdcfg('db_resxml'),BD_dse) #Отключено жо момента как нач ТО доработает методу управления выработкой( обрабатывается в модуле ТК )
-
+            with decorated_log('Расчет производительности'):
+                calc_productivity()
         if t30m.is_due_and_consume():
             # обновление статусов КПЛ ТЧ
             # check_and_calc_plan_kpl()
