@@ -319,13 +319,18 @@ class mywindow(QtWidgets.QMainWindow):
         tab_op.verticalHeader().hide()
         tab_op.cellChanged.connect(self.cvet_knopki)
         tab_op.cellActivated.connect(self.cvet_knopki)
-        CQT.set_color_sort_cell_table_c(tab_op)
-        self.selected_operation_time = QtWidgets.QLabel(self.ui.statusbar)
-        self.ui.statusbar.addPermanentWidget(self.selected_operation_time)
-        self.selected_operation_time.hide()
-        tab_op.selectionModel().selectionChanged.connect(self.update_selected_operation_time)
-        tab_op.cellChanged.connect(self.update_selected_operation_time_on_edit)
-        self.ui.tabWidget.currentChanged.connect(self.update_selected_operation_time)
+        CQT.set_color_sort_cell_table_c(tab_op, SelectionRow=False)
+        self.operation_selection_label = QtWidgets.QLabel(self.ui.statusbar)
+        self.operation_selection_label.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
+        self.operation_selection_label.setContentsMargins(8, 0, 8, 0)
+        status_font = self.operation_selection_label.font()
+        status_font.setBold(True)
+        self.operation_selection_label.setFont(status_font)
+        self.ui.statusbar.addWidget(self.operation_selection_label, 1)
+        self.operation_selection_label.hide()
+        tab_op.selectionModel().selectionChanged.connect(self.update_operation_selection_status)
+        tab_op.cellChanged.connect(self.update_operation_selection_status)
+        self.ui.tabWidget.currentChanged.connect(self.update_operation_selection_status)
 
 
         tab2 = self.ui.tap_per
@@ -620,6 +625,25 @@ class mywindow(QtWidgets.QMainWindow):
     def set_glob_tk_title(self,val:str):
         self.glob_tk_title = val
         self.ui.lbl_glob_tk_title.setText(self.glob_tk_title)
+
+    def tk_editor_is_open(self):
+        tabs = self.ui.tabWidget
+        return tabs.isTabEnabled(tabs.indexOf(self.ui.tab_edit_TK))
+
+    def confirm_tk_close(self, message):
+        return CQT.msgboxgYN_delay(message, delay_sec=3, app_self=self)
+
+    @CQT.onerror
+    def closeEvent(self, event):
+        event.ignore()
+        if self.tk_editor_is_open():
+            if not self.confirm_tk_close(
+                'Закрыть окно техкарт? Чтобы сохранить правки, выберите «Отмена» и сохраните техкарту.'
+            ):
+                return
+            if not self.close_tk_editor():
+                return
+        super().closeEvent(event)
 
     def is_valid_row_approve(self):
         return bool(re.match(r'^[А-ЯЁ]{3}', self.ui.lineEdit_prover.text()))
@@ -1121,17 +1145,23 @@ class mywindow(QtWidgets.QMainWindow):
 
     @CQT.onerror
     def change_tab(self,*args):
-        if self.ui.tabWidget.currentIndex() == CQT.number_table_by_name_c(self.ui.tabWidget,'Номенклатура'):
-            self.ui.tblw_dse.setEnabled(True)
-        if self.ui.tabWidget.currentIndex() != CQT.number_table_by_name_c(self.ui.tabWidget,'Разработка'):
+        tabs = self.ui.tabWidget
+        if tabs.currentWidget() is not self.ui.tab_edit_TK and self.tk_editor_is_open():
             if self.current_tk_modified:
-                self.save_tk_vklad()
+                message = (
+                    'Сохранить изменения и закрыть техкарту? '
+                    'Чтобы применить правки из таблиц, сначала выберите «Отмена».'
+                )
+                can_leave = self.confirm_tk_close(message) and self.save_tk_vklad()
             else:
-                n_dse = self.ui.lineEdit_dse
-                naim_dse = self.ui.lineEdit_dse_naim
-                self.unblock_tk(naim_dse.text(), n_dse.text())
-                self.dse_nn = ''
-                self.dse_naim = ''
+                message = 'Закрыть техкарту? Чтобы сохранить правки, выберите «Отмена» и сохраните техкарту.'
+                can_leave = self.confirm_tk_close(message) and self.close_tk_editor()
+            if not can_leave:
+                tabs.setCurrentWidget(self.ui.tab_edit_TK)
+                return
+
+        if tabs.currentWidget() is self.ui.tab_nomen:
+            self.ui.tblw_dse.setEnabled(True)
 
         if self.ui.tabWidget.currentIndex() == CQT.number_table_by_name_c(self.ui.tabWidget,'Корректировка'):
             CORR.load(self)
@@ -1336,7 +1366,7 @@ class mywindow(QtWidgets.QMainWindow):
                     FROM {tbl_name} 
                     INNER JOIN виды_по_направлению ON виды_по_направлению.Пномер = {tbl_name}.Пномер
                     INNER JOIN napravl_deyat ON виды_по_направлению.Направл = napravl_deyat.Пномер
-                    WHERE napravl_deyat.poki = {USRCNF.Config.place.poki} ORDER BY {tbl_name}.Пномер
+                     ORDER BY {tbl_name}.Пномер
                 """,
                 attach_dbs=USRCNF.Config.project.db_kplan
             )
@@ -1605,10 +1635,10 @@ class mywindow(QtWidgets.QMainWindow):
 
     @CQT.onerror
     def on_click_open_lock_tk_table(self, label, *args):
+        if self.ui.tabWidget.currentWidget() is not self.ui.tab_nomen or self.tk_editor_is_open():
+            return CQT.msgbox('Переход возможен только из вкладки "Номенклатура"')
         poki = CFG.Config.place.poki
         nn = label.item_text
-        if self.ui.tabWidget.tabText(self.ui.tabW.currentIndex()) != 'Номенклатура':
-            return CQT.msgbox('Переход возможен только из вкладки "Номенклатура"')
         table_dse: QtWidgets.QTableWidget = self.ui.tblw_dse
         nn_column = CQT.num_col_by_name_c(table_dse, 'Номенклатурный_номер')
 
@@ -1945,12 +1975,13 @@ class mywindow(QtWidgets.QMainWindow):
 
     @CQT.onerror
     def otm_i_vihod(self,*args):
+        if not self.tk_editor_is_open():
+            return
         n_dse = self.ui.lineEdit_dse
         n_tk = self.ui.lineEdit_nntk
-        naim_dse = self.ui.lineEdit_dse_naim
 
-        msg = "В техкарте присутствуют несохранённые изменения. Вы уверены, что хотите выйти без сохранения?"
-        if self.current_tk_modified and not CQT.msgboxgYN_delay(msg, delay_sec=3):
+        msg = 'Отменить все изменения с момента открытия и закрыть техкарту?'
+        if not self.confirm_tk_close(msg):
             return
 
         ima = n_tk.text() + '_' + n_dse.text() + ".txt"
@@ -1959,21 +1990,16 @@ class mywindow(QtWidgets.QMainWindow):
         if 'по маршрутной карте' in self.glob_tk_title:
             vosst_mk = True
             nom_mk = self.glob_tk_title.split('карте ')[-1].replace('*','')
-        self.ui.tabWidget.setTabEnabled(1, False)
-
-        with CQT.block_all_obj_resize(self):
-            self.ui.tabWidget.setCurrentIndex(0)
-
         if vosst_mk:
             relf = F.scfg('Mk') + os.sep + nom_mk + os.sep + ima.replace('.txt', '.pickle')
         else:
             relf = F.scfg("add_docs") + os.sep + ima.replace('.txt', '.pickle')
         if F.existence_file_c(tmpf):
-            rez = F.copy_file_c(tmpf, relf)
-            if rez == False:
-                print(False)
+            if not F.copy_file_c(tmpf, relf):
+                CQT.msgbox('Не удалось восстановить исходную техкарту.')
+                return
             F.delete_file_c(tmpf)
-        self.unblock_tk(naim_dse.text(), n_dse.text())
+        self.close_tk_editor(self.ui.tab_nomen)
 
     @CQT.onerror
     def cvet_knopki(self,*args):
@@ -2191,15 +2217,30 @@ class mywindow(QtWidgets.QMainWindow):
 
     @CQT.onerror
     def save_tk_vklad(self):
-        self.save_tk_lite(msg = 0)
-        self.set_glob_tk_title(F.put_po_umolch())
-        self.ui.tabWidget.setTabEnabled(1, False)
-        self.ui.pushButton_sozd.setEnabled(True)
-        n_dse = self.ui.lineEdit_dse
-        naim_dse = self.ui.lineEdit_dse_naim
-        self.unblock_tk(naim_dse.text(), n_dse.text())
+        if not self.save_tk_lite(msg = 0):
+            return False
+        return self.close_tk_editor()
+
+    @CQT.onerror
+    def close_tk_editor(self, target_tab=None):
+        if not self.ogr_rezim():
+            unlocked = self.unblock_tk(self.dse_naim, self.dse_nn)
+            if unlocked in (None, False):
+                CQT.msgbox('Не удалось снять блокировку техкарты.')
+                return False
         self.dse_nn = ''
         self.dse_naim = ''
+        self.set_glob_tk_title(F.put_po_umolch())
+        tabs = self.ui.tabWidget
+        with CQT.block_all_obj_resize(self), QtCore.QSignalBlocker(tabs):
+            if target_tab is not None:
+                tabs.setCurrentWidget(target_tab)
+            tabs.setTabEnabled(tabs.indexOf(self.ui.tab_edit_TK), False)
+        if tabs.currentWidget() is self.ui.tab_nomen:
+            self.ui.tblw_dse.setEnabled(True)
+        self.ui.pushButton_sozd.setEnabled(True)
+        self.update_operation_selection_status()
+        return True
 
     @CQT.onerror
     def save_tk_lite(self, p1 = '' ,msg = 1 ,*args):
@@ -2207,11 +2248,12 @@ class mywindow(QtWidgets.QMainWindow):
         if self.save_tk() == None:
             if msg == 1:
                 CQT.msgbox('Не сохранено')
-            return
+            return False
         if self.current_tk_modified: #31.03.2026
             self.clear_tk_modified_status()
         if msg == 1:
             CQT.msgbox('Успешно сохранено')
+        return True
 
     @CQT.onerror
     def btn_prim_izm_shablon(self,*args):
@@ -2289,15 +2331,20 @@ class mywindow(QtWidgets.QMainWindow):
             F.create_dir_c(F.scfg("add_docs"))
         if 'по маршрутной карте' in self.glob_tk_title:
             nom_mk = self.glob_tk_title.split('карте ')[-1].replace('*','')
-            F.write_file_c(F.scfg('Mk') + os.sep + nom_mk + os.sep + ima, sp_soh, pickl=True)
+            if F.write_file_c(F.scfg('Mk') + os.sep + nom_mk + os.sep + ima, sp_soh, pickl=True) is False:
+                CQT.msgbox('Не удалось записать файл техкарты.')
+                return
             self.add_zapis_jurnal('Правка МК', n_dse.text(), False)
         else:
             file_name = F.scfg("add_docs") + os.sep + ima
-            if F.existence_file_c(file_name.replace('.txt','.pickle')):
+            file_exists = F.existence_file_c(file_name.replace('.txt','.pickle'))
+            if F.write_file_c(file_name, sp_soh, pickl=True) is False:
+                CQT.msgbox('Не удалось записать файл техкарты.')
+                return
+            if file_exists:
                 self.add_zapis_jurnal('Перезапись',n_dse.text(), False)
             else:
                 self.add_zapis_jurnal('Создание',n_dse.text())
-            F.write_file_c(file_name, sp_soh, pickl=True)
 
         return sp_soh
 
@@ -2881,6 +2928,8 @@ class mywindow(QtWidgets.QMainWindow):
 
     @CQT.onerror
     def btn_create_or_edit_tk(self, nom_mk,*args):
+        if self.tk_editor_is_open():
+            return CQT.msgbox('Сначала завершите редактирование текущей техкарты.')
         n_dse = self.ui.lineEdit_dse
         n_tk = self.ui.lineEdit_nntk
         n_tk_km = self.ui.lineEdit_nntk_mat
@@ -3170,6 +3219,9 @@ class mywindow(QtWidgets.QMainWindow):
 
     @CQT.onerror
     def vibor_dse(self, po_mk=False,*args):
+        if self.tk_editor_is_open():
+            CQT.msgbox('Сначала завершите редактирование текущей техкарты.')
+            return False
         if self.place.ИспПроверкуТехартыВнесениеВидаИВесаТО:
             if not KPT.check_plan_responce_sort_c_weight(self):
                 self.ui.tblw_dse.setEnabled(False)
@@ -3529,37 +3581,28 @@ class mywindow(QtWidgets.QMainWindow):
         # tabl_doc.horizontalHeader().setStretchLastSection(True)
         tabl_doc.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.Stretch)
 
-    def update_selected_operation_time_on_edit(self, row, column):
-        if column == CQT.num_col_by_name_c(self.ui.tab_op, 'Тшт.'):
-            self.update_selected_operation_time()
-
-    def update_selected_operation_time(self, *args):
-        label = self.selected_operation_time
-        if self.ui.tabWidget.currentWidget() is not self.ui.tab_edit_TK:
+    def update_operation_selection_status(self, *args):
+        label = self.operation_selection_label
+        indexes = self.ui.tab_op.selectedIndexes()
+        if self.ui.tabWidget.currentWidget() is not self.ui.tab_edit_TK or not indexes:
             label.hide()
             return
-        table = self.ui.tab_op
-        column = CQT.num_col_by_name_c(table, 'Тшт.')
-        if column is None:
-            label.hide()
-            return
+        rows = {index.row() for index in indexes}
         values = []
-        for row in {index.row() for index in table.selectedIndexes()}:
-            item = table.item(row, column)
-            if item is None:
-                continue
-            text = item.text().strip().lstrip(CMS.Techkards.UNRECALC_MARK).replace(',', '.')
+        for index in indexes:
+            text = str(index.data()).strip().lstrip(CMS.Techkards.UNRECALC_MARK).replace(',', '.')
             try:
                 value = Decimal(text)
             except InvalidOperation:
                 continue
             if value.is_finite():
                 values.append(value)
-        if not values:
-            label.hide()
-            return
-        total = format(sum(values).normalize(), 'f').replace('.', ',')
-        label.setText(f'Сумма Тшт. по выделенным строкам: {total} мин')
+        total_text = average_text = '—'
+        if values:
+            total = sum(values)
+            total_text = format(round(total, 3).normalize(), 'f').replace('.', ',')
+            average_text = format(round(total / len(values), 3).normalize(), 'f').replace('.', ',')
+        label.setText(f'Строк: {len(rows)}    Сумма: {total_text}    Среднее: {average_text}')
         label.show()
 
     @CQT.onerror

@@ -6399,7 +6399,10 @@ def update_plan_main_tbl(self: mywindow):
 
             self.DICT_plan_erp_ПричиныПриостановкиПроизводства = F.deploy_dict_c(m.get_response(doc_name=f"Catalog_ПричиныПриостановкиПроизводства",
                                        wet_filtr=f"?$select=*",lazy_method_huours = 24), 'Ref_Key')
-        except:
+        except Exception as e:
+            import sys
+            print(sys.gettrace())
+            print(e)
             CQT.msgbox(f'Ошибка получения данных из 1С (сервер не отвечает) попробуй через минуту')
             self.ui.tabWidget.setCurrentIndex(self.START_TAB_IND)
 
