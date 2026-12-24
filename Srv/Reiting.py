@@ -840,6 +840,44 @@ def plan_it_form_b24():
 
 
 def update_dolgn_etap():
+    list_company_dolgh_podr_mes = CSQ.custom_request_c(db_naryad,
+                                                      f"""SELECT 
+                                                        Должность as Должность, 
+                                                        Подразделение as Подразделение, 
+                                                        Производство as Компаня 
+
+                                                     FROM dolgn_etap""", rez_dict=True)
+
+    query = f"""
+        ВЫБРАТЬ РАЗЛИЧНЫЕ
+        КадроваяИсторияСотрудниковСрезПоследних.Должность.Наименование КАК ДолжностьНаименование,
+        КадроваяИсторияСотрудниковСрезПоследних.Подразделение.Наименование КАК ПодразделениеНаименование,
+        КадроваяИсторияСотрудниковСрезПоследних.Организация.Наименование КАК ОрганизацияНаименование
+    ИЗ
+        РегистрСведений.КадроваяИсторияСотрудников.СрезПоследних КАК КадроваяИсторияСотрудниковСрезПоследних
+    
+    УПОРЯДОЧИТЬ ПО
+        ДолжностьНаименование,
+        ПодразделениеНаименование
+        """
+    code, data = APIERP.get_wet_request(
+        text=query,
+    )
+    if code != 200:
+        logger.warning('Ошибка получения данных из регистра КадроваяИсторияСотрудников.СрезПоследних')
+        return
+    pairs_dolg_podr = data['data']
+    set_pairs_dolg_podr_mes = set([tuple(_.values()) for _ in list_company_dolgh_podr_mes])
+    set_pairs_dolg_podr_erp = set([tuple(_.values()) for _ in pairs_dolg_podr])
+    delta = set_pairs_dolg_podr_erp - set_pairs_dolg_podr_mes
+    if delta:
+        CSQ.custom_request_c(db_naryad, f"""INSERT INTO dolgn_etap
+                                     (Должность, Подразделение, Производство)
+                                     VALUES (?, ?, ?);""", list_of_lists_c=list(delta))
+    pass
+
+
+
     dict_podr_etap = F.deploy_dict_c(CSQ.custom_request_c(db_naryad,f"""SELECT places.Имя || "$" || rab_c.empl_Подразделение as Компания$Подразделение, etaps.name as Этап 
             FROM rab_c INNER JOIN 
             etaps ON etaps.s_num == rab_c.etaps_num, 
@@ -847,9 +885,11 @@ def update_dolgn_etap():
 
 """,rez_dict=True,attach_dbs=db_users),"Компания$Подразделение")
 
-    list_empty_dolg_etap = CSQ.custom_request_c(db_naryad,f"""SELECT Производство || "$" || Подразделение as Компания$Подразделение,  этап, Пномер FROM dolgn_etap""",rez_dict=True)
+    list_company_podr_etap_mes = CSQ.custom_request_c(db_naryad,
+                                                f"""SELECT Производство || "$" || Подразделение as Компания$Подразделение,  этап, Пномер
+                                                 FROM dolgn_etap""",rez_dict=True)
 
-    for item in list_empty_dolg_etap:
+    for item in list_company_podr_etap_mes:
         komp_podr = item['Компания$Подразделение']
         if komp_podr in dict_podr_etap:
             if dict_podr_etap[komp_podr] != item['этап']:
@@ -1835,7 +1875,8 @@ def delete_insert_vid_to_month(table_name: str, month: str, vid_rabot: str, depa
         f'''INSERT INTO {table_name}({keys}) VALUES ({values})'''
     )
     for instruction in instructions:
-        response.add(CSQ.custom_request_c(USRCNF.Config.project.db_kplan, instruction))
+        result:bool = CSQ.custom_request_c(USRCNF.Config.project.db_kplan, instruction)
+        response.add(result)
     return all(response)
 
 
@@ -2596,6 +2637,7 @@ KT_REPORT_CHAT_ID = 112572
 
 
 def gen_save_send(CHAT_ID, NAME_MAINTAIN,fnc_generate:Callable[[],list[str]|None]):
+    print(f'{F.now()} "{NAME_MAINTAIN}" gen_save_send START')
     EMO_SUCCESS = CMS.CEMOJ.СтатусыПроизводства.running
     EMO_ERROR = CMS.CEMOJ.СтатусыПроизводства.stopped
     msg = None
@@ -2613,7 +2655,7 @@ def gen_save_send(CHAT_ID, NAME_MAINTAIN,fnc_generate:Callable[[],list[str]|None
             sender = CB24.B24Sender()
             if not sender.send_msg_by_chat_id(CHAT_ID, msg):
                 logger.warning('Не удалось отправить уведомление об обновлении %s', NAME_MAINTAIN)
-
+        print(f'{F.now()} "{NAME_MAINTAIN}" gen_save_send END')
 
 def update_secrets(debug: bool = False):
     if CFG.app_constants.IS_SERVER:
@@ -2625,8 +2667,22 @@ def update_secrets(debug: bool = False):
             PUT_KT = "C://Users//a.belyakov//Work folders//Desktop//временная"
     NAME_MAINTAIN = '' # что за обработка
 
+    # ================== Реестр документов Докс====================
+    NAME_MAINTAIN = 'Реестр документов КТ Докс'
+
+    def fnc_gen_register_docs():
+        tbl_data, dict_headers = reports.generate_register_of_commercial_secrets_docs(test_mode=debug)
+
+        info_save_rows = []
+        for it in tbl_data:
+            result_save = reports.save_data_to_book(it["rows"], PUT_KT, it["book"],
+                                                    it["sheet"], dict_headers)
+            info_save_rows.append(result_save)
+        return info_save_rows
+
+    gen_save_send(CHAT_ID, NAME_MAINTAIN, fnc_gen_register_docs)
     # ================== Реестр документов ====================
-    NAME_MAINTAIN = 'Реестр документов КТ'
+    NAME_MAINTAIN = 'Реестр документов КТ 1С'
 
     def fnc_gen_register():
         tbl_data, dict_headers = reports.generate_register_of_commercial_secrets(test_mode=debug)
@@ -2640,7 +2696,7 @@ def update_secrets(debug: bool = False):
 
     gen_save_send(CHAT_ID, NAME_MAINTAIN, fnc_gen_register)
     # ================== Журнал доступа ====================
-    NAME_MAINTAIN = 'Журнал доступа КТ'
+    NAME_MAINTAIN = 'Журнал доступа КТ 1С'
     def fnc_gen_access_log():
         tbl_data, dict_headers = reports.generate_access_log_secrets()
         book_name = "1С_Журнал_доступа"
@@ -2794,23 +2850,22 @@ class FinishDay():
 
 
 t24h = IntervalTrigger('раз в 24ч', interval_min=24 * 60, charged=True) # каждые 24 часа обновление
+t24h_1C_kt = IntervalTrigger('реестр КТ 1С', interval_min=24 * 60, charged=True) # каждые 24 часа обновление
 t24h_b24_kt = IntervalTrigger('реестр выгрузок КТ Битрикс24', interval_min=24 * 60)
 t2h  = IntervalTrigger('раз в 2ч',  interval_min=2 * 60) # каждые 2 часа обновление
 t30m = IntervalTrigger('раз в 30м', interval_min=30) # каждые 0.5 часа обновление
 t10m = IntervalTrigger('раз в 10м', interval_min=10) # каждые 10 мин обновление
 if bool('test') == False:
-    update_secrets()
-    update_secrets_b24()
+    update_secrets(True)
+    #update_secrets_b24()
     quit()
 
-# with decorated_log('Синхронизация требуемой даты КД'):
-#     sync_required_kd_date()
 
-update_organization_structure()
 finish_day_o = FinishDay() #«ровно один раз за ночь, рестарт не страшен, пропуск ночи — страшен».
 while True:
     t24h.tick(vrem/60) #«раз в 24ч от последнего выстрела, рестарт сбрасывает прогресс, пропуск окна переживается»
     t24h_b24_kt.tick(vrem/60)
+    t24h_1C_kt.tick(vrem/60)
     t2h.tick(vrem/60)
     t30m.tick(vrem/60)
     t10m.tick(vrem/60)
@@ -2821,6 +2876,14 @@ while True:
     current_hour = datetime.now().hour
     try:
         finish_day_o.processing(current_hour) #Приостановка групповых и одиночных нарядов
+
+        if t24h_1C_kt.is_due() and current_hour >= 23:
+            t24h_1C_kt.consume()
+            # ============== Обновление данных по КТ ==============
+            print(f'{F.now()} Start update KT 1C, Docs')
+            update_secrets()
+            print(f'{F.now()} End update KT 1C, Docs')
+            # ============================================================
 
         if (
             CFG.app_constants.IS_SERVER
@@ -2960,11 +3023,9 @@ while True:
             except Exception as e:
                 logger.error(f'Неудачная попытка обновления Факт нарядов для плана', exc_info=e)
 
+
         if t24h.is_due() and current_hour >= 0 and current_hour <= 6: #01.09.25
             t24h.consume()
-            #============== Обновление данных по КТ ==============
-            update_secrets()
-            # ============================================================
             try:
                 instance = AutoBreaks()
                 with decorated_log('Приостановка групповых нарядов'):
