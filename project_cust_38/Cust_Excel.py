@@ -24,6 +24,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.cell import WriteOnlyCell
 from openpyxl.utils import get_column_letter
 from openpyxl.styles import Alignment, Font, Border, Side
+import sys, time, traceback
 
 #https://programmersought.com/article/81673784973/
 
@@ -1021,6 +1022,213 @@ def _validated_stream_rows(rows, column_count):
             raise ValueError("Месячный лист превышает локальный лимит размера Excel.")
         yield row
 
+def diag():
+    import os, sys, time, traceback
+
+    UNC = r"\\srv-fs\Disk_O\Common\Обмен\Реестр сведений КТ"
+    test = os.path.join(UNC, f"_test_{os.getpid()}.txt")
+
+    print("cwd:", os.getcwd())
+    print("exists(UNC):", os.path.exists(UNC))
+    print("isdir(UNC):", os.path.isdir(UNC))
+
+    try:
+        os.makedirs(UNC, exist_ok=True)
+        print("makedirs UNC OK")
+    except Exception:
+        traceback.print_exc()
+
+    try:
+        t0 = time.time()
+        with open(test, "w", encoding="utf-8") as f:
+            f.write(f"hello {time.ctime()}")
+            f.flush()
+            os.fsync(f.fileno())
+        print(f"write OK за {time.time()-t0:.2f}s, size={os.path.getsize(test)}")
+    except Exception:
+        traceback.print_exc()
+
+    try:
+        print("read back:", open(test, encoding="utf-8").read())
+    except Exception:
+        traceback.print_exc()
+
+    try:
+        os.remove(test)
+        print("remove OK")
+    except Exception:
+        traceback.print_exc()
+
+
+
+def write_sheet_to_book_diag(rows, file_path, sheet_name, aliases=None, widths=None,
+                        *, streaming=False, date_column=None):
+    def log(msg):
+        print(f"[WSB {time.strftime('%H:%M:%S')}] {msg}", file=sys.stderr, flush=True)
+
+    # ---------- 0. Кто мы и что за путь ----------
+    log(f"=== START ===")
+    log(f"type(file_path) = {type(file_path).__name__!r}")
+    log(f"file_path repr   = {file_path!r}")
+    log(f"file_path str    = {str(file_path)!r}")
+    try:
+        p = Path(file_path)
+        log(f"Path resolved    = {p.resolve()!r}")
+        log(f"Path absolute    = {p.absolute()!r}")
+        log(f"Path exists      = {p.exists()}")
+        log(f"Path is_file     = {p.is_file()}")
+        log(f"Path is_dir      = {p.is_dir()}")
+    except Exception as e:
+        log(f"Path checks FAILED: {e!r}")
+        p = Path(str(file_path))
+
+    log(f"os.getcwd()      = {os.getcwd()!r}")
+    log(f"sheet_name       = {sheet_name!r} (len={len(sheet_name)})")
+    log(f"sheet_name[:31]  = {sheet_name[:31]!r}")
+    log(f"streaming        = {streaming}")
+
+    # Проверка доступа: read / write / exists
+    try:
+        log(f"os.access R_OK   = {os.access(file_path, os.R_OK)}")
+        log(f"os.access W_OK   = {os.access(file_path, os.W_OK)}")
+        log(f"os.access X_OK   = {os.access(file_path, os.X_OK)}")
+    except Exception as e:
+        log(f"os.access FAILED: {e!r}")
+
+    # Статистика файла ДО
+    try:
+        if os.path.exists(file_path):
+            st = os.stat(file_path)
+            log(f"STAT before: size={st.st_size} mtime={time.ctime(st.st_mtime)}")
+        else:
+            log(f"STAT before: файла нет")
+    except Exception as e:
+        log(f"STAT before FAILED: {e!r}")
+
+    # ---------- 1. Алиасы ----------
+    if aliases is None:
+        row_iterator = iter(rows)
+        try:
+            first = next(row_iterator)
+        except StopIteration:
+            aliases = {}
+        else:
+            aliases = {key: key for key in first}
+            rows = chain((first,), row_iterator)
+    log(f"aliases keys = {list(aliases.keys()) if aliases else aliases}")
+
+    visible_keys = [k for k, a in aliases.items() if not str(a).startswith("_")]
+    headers = [aliases[k] for k in visible_keys]
+    report_rows = (tuple(row.get(key, "") for key in visible_keys) for row in rows)
+    report_widths = ((widths or {}).get(key) for key in visible_keys)
+    log(f"visible_keys = {visible_keys}")
+
+    # ---------- 2. Streaming ----------
+    if streaming:
+        if os.path.exists(file_path):
+            raise ValueError("Для потоковой записи укажите новый файл XLSX.")
+        log("branch: streaming")
+        book = Workbook(write_only=True)
+        sheet = book.create_sheet(title=sheet_name[:31])
+        ...
+        try:
+            write_report_sheet(...)
+            log("write_report_sheet OK")
+            os.makedirs(os.path.dirname(file_path) or ".", exist_ok=True)
+            log("makedirs OK")
+            book.save(file_path)
+            log("book.save OK")
+        except Exception:
+            log("STREAMING SAVE FAILED:\n" + traceback.format_exc())
+            raise
+        finally:
+            ...
+        return file_path
+
+    # ---------- 3. Открыть/создать ----------
+    exists = os.path.exists(file_path)
+    log(f"branch: exists={exists}")
+    if exists:
+        try:
+            wb = load_workbook(file_path)
+            log(f"load_workbook OK, sheets={wb.sheetnames}")
+        except Exception:
+            log("load_workbook FAILED:\n" + traceback.format_exc())
+            raise
+    else:
+        log("файл не найден — создаём новый Workbook")
+        wb = Workbook()
+        wb.active.title = "__tmp__"
+        log(f"new wb sheets={wb.sheetnames}")
+
+    # ---------- 4. Лист ----------
+    log(f"sheet_name in wb.sheetnames? {sheet_name in wb.sheetnames}")
+    if sheet_name in wb.sheetnames:
+        ws = wb[sheet_name]
+        log(f"ws найден, max_row={ws.max_row}, max_col={ws.max_column}")
+        if ws.max_row > 0:
+            ws.delete_rows(1, ws.max_row)
+            log(f"delete_rows OK, now max_row={ws.max_row}")
+    else:
+        ws = wb.create_sheet(title=sheet_name[:31])
+        log(f"создан новый лист {ws.title!r}")
+
+    # ---------- 5. Запись ----------
+    try:
+        write_report_sheet(ws, headers, report_rows, report_widths)
+        log(f"write_report_sheet OK, rows={ws.max_row}, cols={ws.max_column}")
+    except Exception:
+        log("write_report_sheet FAILED:\n" + traceback.format_exc())
+        raise
+
+    if "__tmp__" in wb.sheetnames:
+        del wb["__tmp__"]
+        log("удалён __tmp__")
+
+    if not wb.sheetnames:
+        wb.create_sheet("Sheet1")
+        log("создан Sheet1 (пустая книга)")
+
+    log(f"wb.sheetnames перед save = {wb.sheetnames}")
+
+    # ---------- 6. Сохранение ----------
+    try:
+        d = os.path.dirname(file_path) or "."
+        log(f"makedirs {d!r}")
+        os.makedirs(d, exist_ok=True)
+        log(f"makedirs OK")
+    except Exception:
+        log("makedirs FAILED:\n" + traceback.format_exc())
+        raise
+
+    # Смотрим, что в каталоге до save (temp-файлы openpyxl)
+    try:
+        d = os.path.dirname(file_path) or "."
+        log(f"листинг {d!r} ДО save: {os.listdir(d)}")
+    except Exception as e:
+        log(f"listdir ДО save FAILED: {e!r}")
+
+    try:
+        log(f"вызываю wb.save({file_path!r}) ...")
+        t0 = time.time()
+        wb.save(file_path)
+        log(f"wb.save OK за {time.time()-t0:.2f}s")
+    except Exception:
+        log("wb.save FAILED:\n" + traceback.format_exc())
+        raise
+
+    # Статистика ПОСЛЕ
+    try:
+        if os.path.exists(file_path):
+            st = os.stat(file_path)
+            log(f"STAT after: size={st.st_size} mtime={time.ctime(st.st_mtime)}")
+        else:
+            log("STAT after: ФАЙЛА НЕТ (!!)")
+    except Exception as e:
+        log(f"STAT after FAILED: {e!r}")
+
+    log("=== END ===")
+    return file_path
 
 def write_sheet_to_book(
     rows: Iterable[dict],

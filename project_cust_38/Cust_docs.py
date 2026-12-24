@@ -120,6 +120,7 @@ class TFlexHttpClient(HTTPClient):
     _GET_ALL_PROCESS_TKP_SCHEMAS = '/api/process_tkp/stage/all'
     _GET_ALL_PROCESS_RKD = '/api/process_rkd/all'#Все процессы РКД
     _GET_ALL_PROCESS_RKD_FOLDERS = '/api/process_rkd/rkd-folders/all'#Все папки процессов РКД
+    _GET_LIST_FILES_KT = '/api/reg/filesReg'# таблица документов Комм. Тайны
 
     def make_url(self, endpoint: str):
         return f'{self.BASE_URL}{endpoint}'
@@ -332,6 +333,75 @@ class TFlexTkpProcessClient(TFlexHttpClient):
         response = self.session.get(url, params={'folderGuid': tkp_folder_uuid})
         if response.ok:
             return response.status_code, [SchemaTkp(**item) for item in response.json()]
+        return response.status_code, response
+
+    def get_list_documents_kt(
+            self,
+            year:int=None,
+            month: int = None
+    ) -> tuple[int, list[ProcessRkd] | Response]:
+        """
+        Возвращает список документоа по КТ"
+
+        Name	Description
+        year
+        integer($int32)
+        (query)
+        year
+        month
+        integer($int32)
+        (query)
+        month
+
+
+        Примеры:
+            Responses
+            Code	Description	Links
+            200
+            OK
+
+            Media type
+
+            text/plain
+            Controls Accept header.
+            Example Value
+            Schema
+            [
+              {
+                "Сквозной регномер": "string",
+                "Дата и время регистрации": "2026-12-23T12:22:37.109Z",
+                "Источник": "string",
+                "Идентификатор в источнике": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+                "Номер и дата документа": "string",
+                "Наименование и тип документа ": "string",
+                "Владелец(ответственное лицо)": "string",
+                "Субъекты доступа": "string",
+                "Основание доступа": "string",
+                "Вид действия": "string",
+                "Тип носителя": "string",
+                "Гриф КТ": "string",
+                "Пункт перечня сведений КТ": "string",
+                "Срок конфиденциальности": "string",
+                "Хеш файла SHA-256": "string",
+                "Статус доступа": "string",
+                "Кто внёс": "string",
+                "Отметка сверки": "string",
+                "Комментарий": "string"
+              }
+            ]
+        """
+        if year is None:
+            year = F.now('').year
+        if month is None:
+            month = F.now('').month
+        json = {
+            'year': year,
+            'month': month
+        }
+        url = self.make_url(f'{self._GET_LIST_FILES_KT}?year={year}&month={month}')
+        response = self.session.post(url, json=None)
+        if response.ok:
+            return response.status_code, response.json()
         return response.status_code, response
 
     def get_process_rkd(

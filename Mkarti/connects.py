@@ -317,6 +317,7 @@ def btns(self: mywindow):
     ui.btn_vigruzka_from_constructor.clicked.connect(self.vigruzka_from_constructor_docs)
     ui.btn_set_aliases_factory_sets.clicked.connect(self.set_aliases_factory_sets)
     ui.btn_show_knots.clicked.connect(self.show_knots)
+    ui.btn_compare_rs_vs_zp.clicked.connect(self.btn_compare_rs_vs_zp)
 
 
 def tabs(self: mywindow):

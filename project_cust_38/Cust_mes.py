@@ -366,7 +366,7 @@ class FactorySets:
         if not self.id_mk:
             raise ValueError(f'id_mk is None')
         
-        
+        self.dict_naryads:dict = dict()
         self.dict_sets:dict[tuple[int,str],dict[int,dict[int,FactorySet]]]=dict()
         self.dict_sets_reserve:dict[tuple[int,str],dict[int,dict[int,FactorySet]]]=dict()
         self.reserve_cnter:int = 0
@@ -424,8 +424,13 @@ class FactorySets:
             if set_o.id_factory_set not in self.dict_sets[(set_o.id_dse,set_o.id_oper)]:
                 self.dict_sets[(set_o.id_dse,set_o.id_oper)][set_o.id_factory_set] = dict()
             self.dict_sets[key][set_o.id_factory_set][set_o.id_naryad] = set_o
-            
-        
+
+            if set_o.id_naryad not in self.dict_naryads:
+                self.dict_naryads[set_o.id_naryad] = dict()
+            if set_o.id_factory_set not in self.dict_naryads[set_o.id_naryad]:
+                self.dict_naryads[set_o.id_naryad][set_o.id_factory_set] = dict()
+            self.dict_naryads[set_o.id_naryad][set_o.id_factory_set][key] = set_o
+
         if set_to_clear_naryads:
             str_naryads = ', '.join([str(x) for x in set_to_clear_naryads])
             CSQ.custom_request_c(CFG_prj.db_naryad,f"""DELETE FROM factory_sets WHERE id_naryad IN ({str_naryads});""")
@@ -2300,6 +2305,26 @@ class Colors():
     accent_green_l80: Color = Color((226, 239, 218))
     accent_green_l90: Color = Color((241, 247, 237))
     accent_green_l95: Color = Color((248, 251, 246))
+    # ============ Акцент 7: Красный ============
+    accent_red_l40: Color = Color((255, 102, 102))
+    accent_red_l60: Color = Color((255, 153, 153))
+    accent_red_l80: Color = Color((255, 204, 204))
+    accent_red_l90: Color = Color((255, 230, 230))
+    accent_red_l95: Color = Color((255, 242, 242))
+
+    # ============ Акцент 8: Фиолетовый ============
+    accent_purple_l40: Color = Color((169, 131, 198))
+    accent_purple_l60: Color = Color((198, 172, 217))
+    accent_purple_l80: Color = Color((226, 214, 236))
+    accent_purple_l90: Color = Color((241, 234, 246))
+    accent_purple_l95: Color = Color((248, 245, 250))
+
+    # ============ Акцент 9: Жёлтый ============
+    accent_yellow_l40: Color = Color((255, 255, 102))
+    accent_yellow_l60: Color = Color((255, 255, 153))
+    accent_yellow_l80: Color = Color((255, 255, 204))
+    accent_yellow_l90: Color = Color((255, 255, 230))
+    accent_yellow_l95: Color = Color((255, 255, 242))
 
     # --- Excel: тёмные тона (Darker 25 / 50 %) ---
     accent_blue_d25: Color = Color((47, 84, 150))
@@ -4947,7 +4972,7 @@ class Marshrut_cards(_base_marshrut_cards):
         self.xml_with_pki = None
         self.res = None
         self.res_o: ResSpec | None = None
-
+        self.Ресурсная: bytes| None = None
         self.DICT_RC = DICT_RC_BY_CODE
         if self.DICT_RC is None:
             if DPACKS.DATA_MK_PACK is not None:
@@ -8995,7 +9020,18 @@ class TchNamesResSpecERP():
 
 
 class ResSpecERP():
-    def __init__(self, ref: str):
+    def __init__(self, ref: str|None=None,code:str|None=None):
+        if ref is None and code is None:
+            raise Exception('Не указан ни ref ни code')
+        mode = ''
+        if ref is None:
+            if code:
+                where = f'РесурсныеСпецификации.Код = "{code}"'
+                mode = 'code'
+        else:
+            where = f"РесурсныеСпецификации.Ссылка = &Ссылка"
+            mode = 'res'
+                
         if True:
             self.refKey: str | None = None
             self.Ссылка: str | None = None
@@ -9100,11 +9136,14 @@ class ResSpecERP():
         ИЗ
             Справочник.РесурсныеСпецификации КАК РесурсныеСпецификации
         ГДЕ
-            РесурсныеСпецификации.Ссылка = &Ссылка
+            {where}
                                                        ;"""
-        refs = APIERP.Refs_wet(wet_req_text)
-        ref_res = APIERP.Ref_wet('Ссылка', 'Справочники.РесурсныеСпецификации', ref)
-        refs.add_ref(ref_res)
+        refs =None
+        if mode == 'ref':
+            refs = APIERP.Refs_wet(wet_req_text)
+            ref_res = APIERP.Ref_wet('Ссылка', 'Справочники.РесурсныеСпецификации', ref)
+            
+            refs.add_ref(ref_res)
 
         key, data_rez = APIERP.get_wet_request(wet_req_text, refs=refs)
 
@@ -14724,11 +14763,11 @@ def check_id_peresil(self, nom_nar: int, parol_from_user, kod_oper=1):
     return True
 
 
-def get_list_fio_otk(db_naryd, row_fio_or_nars, ):
+def get_list_fio_otk( row_fio_or_nars, ):
     if '|' in row_fio_or_nars:
         return row_fio_or_nars
     else:
-        list_fio_otk = CSQ.custom_request_c(db_naryd,
+        list_fio_otk = CSQ.custom_request_c(CFG_prj.db_naryad,
                                             f"""SELECT naryad.ФИО , naryad.ФИО2 FROM naryad WHERE naryad.Пномер in ({row_fio_or_nars})""",
                                             rez_dict=True)
         if list_fio_otk == None or len(list_fio_otk) == 0:
@@ -14741,6 +14780,8 @@ def get_list_fio_otk(db_naryd, row_fio_or_nars, ):
             set_users.discard('')
 
             return '|'.join(list(set_users))
+
+
 
 
 def check_existence_peresil(self, nom_nar: int):
@@ -21754,3 +21795,52 @@ def register_floating_btn_threads(discuss_anchor_field_name:str,
 
     return CQT.FloatingButtonManager(discuss_anchor_field_name,title_ui,discuss_user_field_name,
                                      fnc_on_click,fnc_on_selection_changed,fnc_oform)
+
+
+def action_del_msg_b24(self, *args):
+
+    def _parse_b24_msg_link(s: str) -> tuple[int | None, int | None]:
+        """Разбирает ссылку/строку запроса B24:
+            https://.../online/?IM_DIALOG=chat77068&IM_MESSAGE=12674908
+            IM_DIALOG=chat77068&IM_MESSAGE=12674908
+        Возвращает (chat_id, message_id) как int, или (None, None).
+        """
+        if not s or 'IM_DIALOG' not in s:
+            return None, None
+        m_chat = re.search(r'IM_DIALOG=(?:chat)?(\d+)', s, re.IGNORECASE)
+        m_msg = re.search(r'IM_MESSAGE=(\d+)', s, re.IGNORECASE)
+        if m_chat and m_msg:
+            return int(m_chat.group(1)), int(m_msg.group(1))
+        return None, None
+
+    succ, chat_id_str = CQT.get_dialog_choose_text(self, 'chat_id')
+    if not succ:
+        return
+
+    # 1) Пробуем как ссылку B24 — сразу получаем оба id
+    chat_id, message_id = _parse_b24_msg_link(chat_id_str)
+
+    # 2) Не ссылка — значит ожидаем числовой chat_id и спросим message_id
+    if chat_id is None:
+        if not F.is_numeric(chat_id_str):
+            CQT.msgbox(
+                'Вставьте ссылку на сообщение B24 '
+                '(IM_DIALOG=chat...&IM_MESSAGE=...) или числовой chat_id'
+            )
+            return
+        chat_id = int(chat_id_str)
+
+        succ, message_id_str = CQT.get_dialog_choose_text(self, 'message_id')
+        if not succ:
+            return
+        if not F.is_numeric(message_id_str):
+            CQT.msgbox('message_id должен быть числом')
+            return
+        message_id = int(message_id_str)
+
+    sender = CB24.B24Sender()
+    ok = sender.delete_msg_by_chat_id(chat_id, message_id)
+    if ok:
+        CQT.msgbox(f'Сообщение {message_id} в чате {chat_id} удалено')
+    else:
+        CQT.msgbox(f'Не удалось удалить сообщение {message_id} в чате {chat_id}')

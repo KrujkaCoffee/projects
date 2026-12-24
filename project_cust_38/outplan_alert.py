@@ -15,6 +15,7 @@ from uuid import UUID
 
 from . import Constants, Cust_SQLite as CSQ, api_erp_commands as APIERP
 from .Constants import Servers
+from .Cust_emoji import EmojiMain
 
 
 MIN_EXCESS_PERCENT = 4.0
@@ -596,21 +597,19 @@ def hours(minutes):
 
 
 def __message_text(report):
-    order, overall = report['order'], report['total']
-    lines = [f"Превышение плановых трудозатрат · {order['pu']} ({order['year']}) · заявка №{report['request_id']}"]
-    for stage, row in report['stages'].items():
-        if not row['passes_threshold']:
-            continue
-        name = row.get('name') or STAGE_NAMES.get(stage, stage)
-        lines.append(f"{name} · +{__display_number(row['percent'])}% · лимит {hours(row['budget_minutes'])} · "
-                     f"прогноз {hours(row['forecast_minutes'])} · по заявке +{hours(row['request_minutes'])}.")
-    lines.extend([
-        f"Итого по сопоставленным этапам · {__display_number(overall['percent'])}% · "
-        f"лимит {hours(overall['budget_minutes'])} · прогноз {hours(overall['forecast_minutes'])} · "
-        f"по заявке +{hours(overall['request_minutes'])}.",
-        f"Источник лимита · {report['comparison']['source']}.",
-    ])
-    return '\n'.join(lines)
+    order = report['order']
+    if report['notification']['total_passes']:
+        label = 'Итого'
+        result = report['total']
+    else:
+        stages = (report['stages'][key] for key in report['notification']['qualifying_stages'])
+        result = max(stages, key=lambda row: row['delta_minutes'])
+        label = result['name']
+    return (
+        f"{EmojiMain.Статусы.warning} [B]{order['pu']} ({order['year']}) · превышение нормы[/B]\n"
+        f"{label} · +{__display_number(result['percent'])}% (+{hours(result['delta_minutes'])} сверх РС) · "
+        f"заявка №{report['request_id']}"
+    )
 
 
 def __evaluate(request_id):

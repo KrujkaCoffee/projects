@@ -35,6 +35,8 @@ from app_dataclasses import data_app as DTCLS
 from project_cust_38.sub_mes.kro.manage_kro import Kro_manager as MKRO
 from project_cust_38.Cust_dict_packs import Packs as DPACKS, DictForNaryad as _DictForNaryad
 CFG = USRCNF
+CFG_p = CFG.Config.project
+CFG_o = CFG.Config
 
 class mywindow(QtWidgets.QMainWindow):
     def __init__(self):
@@ -223,11 +225,11 @@ class mywindow(QtWidgets.QMainWindow):
         #self.ui.btn_nekomplect.setEnabled(False)
     @CQT.onerror
     def test_func(self,*args):
-        if False:
+        if True:
             self.glob_otk_kontrol = True
-            nar_obj = CMS.Naryads(195752, CFG.Config.project.db_naryad,
+            nar_obj = CMS.Naryads(196111, CFG.Config.project.db_naryad,
                                   self.DICT_DOLGN_ETAP, USRCNF.Config.project.db_users, self.DICT_EMPL_FULL)
-            CMS.ending_oform_zav_nar(nar_obj, self.glob_otk_kontrol, self.glob_fio,10094417)
+            CMS.ending_oform_zav_nar(nar_obj, self.glob_otk_kontrol, self.glob_fio,10103901)
 
             #self.apply_brak(self.nar_info.nom_nar,True)
 
@@ -1407,10 +1409,8 @@ class mywindow(QtWidgets.QMainWindow):
             pass
         row_data = self.calc_nar_info(nar_obj.Пномер,composition)
 
+        self.update_is_otk_state(data_inf=nar_obj)
 
-        is_vnepl_otk = nar_obj.Категория_внепл == 18 #" 23.03.2026
-
-        self.glob_otk_kontrol = CMS.is_otk_nar(row_data['Операции'],self.DICT_OPER_NAME) or is_vnepl_otk
         CQT.clear_tbl(self.ui.tbl_list_brak)
         self.list_otk_brak = copy.copy(self.glob_list_otk_brak)
 
@@ -1420,7 +1420,10 @@ class mywindow(QtWidgets.QMainWindow):
             if nar_obj.ФИО_для_ОТК_от_мастера != '':
                 row_fio_or_nars = nar_obj.ФИО_для_ОТК_от_мастера.replace(";","|")
             else:
-                row_fio_or_nars = CMS.get_list_fio_otk(self.db_naryd,row_data['ФИО_для_ОТК'])
+                row_fio_or_nars = CMS.get_list_fio_otk(row_data['ФИО_для_ОТК'])
+            if row_fio_or_nars == '':
+                CQT.msgbox('ФИО исполнителей работ на контроль не определены, см. наряды по входящим ДСЕ')
+                return
             list_for_select = [['Чек',"ФИО"]]
             for user in row_fio_or_nars.split('|'):
                 list_for_select.append(['',user])
@@ -1534,6 +1537,7 @@ class mywindow(QtWidgets.QMainWindow):
                         naryad."Распред_ФИО" , 
                         naryad."Кол_повт_приемок" AS "Кол_во повт. приёмок",
                         naryad."ДСЕ_ID",
+                        naryad."Категория_внепл",
                         COALESCE( groups.id, '') as "_id",
                         COALESCE( groups.summ, '') as "_gr_summ"
                     FROM naryad 
@@ -1612,6 +1616,7 @@ class mywindow(QtWidgets.QMainWindow):
         rez = CSQ.custom_request_c(self.db_naryd, custom_request_c, rez_dict=True,
                                    list_of_lists_c=[ref_user],
                                    attach_dbs=USRCNF.Config.project.db_kplan)  # 04.09.25
+        filtred_rez = []
         if rez == False or rez == None:
             CQT.msgbox(f'БД недоступна, пробуй еще')
             return
@@ -1619,9 +1624,27 @@ class mywindow(QtWidgets.QMainWindow):
             if rez[i]['ФИО'] != '' and rez[i]['ФИО2'] != '':
                 rez[i]['Норматив время'] = round(rez[i]['Норматив время'] / 2, 2)
             rez[i]['Время'] = F.miutes_to_time(rez[i]['Норматив время'])
-        if len(rez) > 0:
-            rez = F.sort_by_column_c(rez, 'Приоритет', type_compare='numeric')
-        return rez
+
+            fl_hide = False
+            if self.update_is_otk_state(data_inf=rez[i]):
+                fio_for_otk = rez[i]['ФИО_для_ОТК'].strip()
+                if fio_for_otk:
+                    naryads_for_kontrol = [F.valm(_) for _ in fio_for_otk.split(',')]
+                    naryads_o = CMS.Naryad_list(set(naryads_for_kontrol))
+                    # for naryad_o in naryads_o.naryads:
+                    #     if not naryad_o.is_closed():
+                    #         fl_hide = True
+                    #         print(f'Наряд {naryad_o} не закрыт, поэтому контроль №{rez[i]["Пномер"]} скрыт')
+                    #         break
+            if not fl_hide:
+                filtred_rez.append(rez[i])
+
+
+
+
+        if len(filtred_rez) > 0:
+            filtred_rez = F.sort_by_column_c(filtred_rez, 'Приоритет', type_compare='numeric')
+        return filtred_rez
 
 
 
@@ -1693,7 +1716,7 @@ class mywindow(QtWidgets.QMainWindow):
         gr_emoj = CEMOJ.EmojiMain.ДокументыДанные.folder.symbol
         with CQT.table_updating(t):
             hide_fields = {'Норматив время','Задание','Виды_работ',
-                           'Опер_время','ФИО_для_ОТК','Операции','_id','_gr_summ','ДСЕ_ID'}
+                           'Опер_время','ФИО_для_ОТК','Операции','_id','_gr_summ','ДСЕ_ID','Категория_внепл'}
             for column_name in hide_fields:
                 t.hide(column_name)
 
@@ -1701,6 +1724,7 @@ class mywindow(QtWidgets.QMainWindow):
 
             fl_gr_found = False
             for row in t.rows():
+
                 if 'Повт.Приёмка' in row.value('Примечание'):
                     row.set_color_font(*clr.rgb)
                 if row.value('_id'):
@@ -2282,8 +2306,9 @@ class mywindow(QtWidgets.QMainWindow):
 
                 is_idle = data_inf['Задание'] == 'ПРОСТОЙ'
 
-                is_vnepl_otk = data_inf['Категория_внепл'] == 18
-                self.glob_otk_kontrol = CMS.is_otk_nar(data_inf['Операции'], self.DICT_OPER_NAME) or is_vnepl_otk
+
+                self.update_is_otk_state(data_inf=data_inf)
+
                 abstract_name = it["ФИО"]
                 if self.glob_otk_kontrol:
 
@@ -2295,6 +2320,22 @@ class mywindow(QtWidgets.QMainWindow):
                 jur_obj.add_new_row(self.DICT_EMPL_FULL, abstract_name, time_to_pase, 'Приостановлен',
                                     f'Авто остановка {time_to_pase}', is_idle)
                 print(f'    added_pause {cntr}/{cnt}',end='\n\n')
+
+    def update_is_otk_state(self,id_nar:int|None=None,data_inf:dict[str]|None|CMS.Naryads=None)->bool:
+        if data_inf is None:
+            data_inf = CSQ.custom_request_c(CFG_p.db_naryad,f"""SELECT naryad."Категория_внепл", naryad."Операции"  FROM naryad 
+                 WHERE naryad."Пномер" = {id_nar};""",rez_dict=True,one=True)
+        if isinstance(data_inf,dict):
+            kategoriya_vneplan = data_inf['Категория_внепл']
+            operacii = data_inf['Операции']
+        elif isinstance(data_inf,CMS.Naryads):
+            kategoriya_vneplan = data_inf.Категория_внепл
+            operacii = data_inf.Операции
+        else:
+            raise ValueError(f'Неизвестный тип данных {type(data_inf)}')
+        is_vnepl_otk = int(kategoriya_vneplan) == 18
+        self.glob_otk_kontrol = CMS.is_otk_nar(operacii, self.DICT_OPER_NAME) or is_vnepl_otk
+        return self.glob_otk_kontrol
 
     @CQT.onerror
     def apply_brak(self, nom_nar, msg_into_b24=True):

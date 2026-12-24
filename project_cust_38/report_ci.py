@@ -34,6 +34,7 @@ import project_cust_38.Cust_emoji as CEMOJ
 from functools import partial
 from dataclasses import dataclass, field
 import project_cust_38.api_erp_commands as APIERP
+import project_cust_38.Cust_docs as CDCS
 try:
     import reports_of_personal as RPTP
 except:
@@ -120,6 +121,11 @@ DICT_VID_OTCH =  {
     },
     "register_of_commercial_secrets": {
         "Название": 'реестр коммерческой тайны',
+        "Группа": GroupsReport.TECHNICAL,
+        "Примечание": "Для Аудита"
+    },
+    "register_of_commercial_secrets_docs": {
+        "Название": 'реестр коммерческой тайны из Docs',
         "Группа": GroupsReport.TECHNICAL,
         "Примечание": "Для Аудита"
     },
@@ -673,6 +679,18 @@ def vibor_sort_c_report_c(self: mywindow, *args):
 
         self.ui.le_end_of_period.setText(konec)
 
+        podrazdel_none(self)
+
+    if name_otch == 'register_of_commercial_secrets_docs':
+        self.ui.cmb_podrazdelenie.setVisible(False)
+        self.ui.cmb_addit_sort_c_report.setVisible(False)
+        self.ui.fr_select_type.setVisible(False)
+
+        self.ui.le_start_of_period.setText("2021-05-01 00:00:01")
+
+        konec = F.start_end_dates_c(F.now(""), '', 'm', "%Y-%m-%d %H:%M:%S")[0]
+
+        self.ui.le_end_of_period.setText(konec)
         podrazdel_none(self)
 
     if name_otch == 'register_of_commercial_secrets':
@@ -1318,6 +1336,9 @@ def report_c(self: mywindow,hook_prog_bar=None,  *args):
     if report_name == 'access_log_commercial_secrets':
         rez_spis, fnc_oform = access_log_commercial_secrets(self,nach_dt, konec_dt)
 
+
+    if report_name == 'register_of_commercial_secrets_docs':
+        rez_spis, fnc_oform = register_of_commercial_secrets_docs(self,nach_dt, konec_dt)
 
     if report_name == 'register_of_commercial_secrets':
         rez_spis, fnc_oform = register_of_commercial_secrets(self,nach_dt, konec_dt)
@@ -6654,8 +6675,11 @@ def plan_fact_grafic_mes(self, data_nach, data_kon, *args):
          FROM дорезки_мк INNER JOIN тип_дорезок ON "тип_дорезок"."Пномер" = "дорезки_мк"."Причина";""", rez_dict=True),
                                    "Номер_мк")
 
-    table_vnepan = F.list_of_lists_to_dict_of_dicts(
-        vneplan_po_napravl(self, data_nach, data_kon, 'Все', generate_graf=False,), 'Месяц')
+    rezult_vneplan_po_napravl = vneplan_po_napravl(self, data_nach, data_kon, 'Все', generate_graf=False, )
+    if rezult_vneplan_po_napravl is None:
+        CQT.msgbox(f'Ошибка получиния данных по внеплановым работам')
+        return
+    table_vnepan = F.list_of_lists_to_dict_of_dicts(rezult_vneplan_po_napravl, 'Месяц')
 
     
     plan_tab_time_req = F.deploy_dict_c(CSQ.custom_request_c(self.db_kplan,f"""SELECT month, SUM(normo_smen)  FROM plan_tabel_workforce 
@@ -9556,6 +9580,43 @@ def upload_dates_sign_KT(self) -> list[dict]:
 
 
 
+def register_of_commercial_secrets_docs(self, start_dt, end_dt) -> list[dict]:
+    rezult_tbls, dict_headers =  generate_register_of_commercial_secrets_docs(start_dt, end_dt,test_mode=True)
+    # PUT_KT = "O://ОБЩАЯ//Обмен//Реестр сведений КТ"
+    PUT_KT = "C://Users//a.belyakov//Work folders//Desktop//временная"
+    info_save_rows = []
+    for it in rezult_tbls:
+        result_save = save_data_to_book(it["rows"],PUT_KT,it["book"],it["sheet"],dict_headers)
+        info_save_rows.append(result_save)
+    if info_save_rows:
+        info_lines = [
+            f'{CEMOJ.СтатусыПроизводства.running} Реестр документов КТ Docs '
+            f'на {F.datetostr(end_dt, "%d.%m.%Y")} обновлен:'
+        ]
+        info_lines.extend(info_save_rows)
+    else:
+        info_lines = [
+            f'{CEMOJ.СтатусыПроизводства.stopped} Реестр документов КТ Docs '
+            f'на {F.datetostr(end_dt, "%d.%m.%Y")} ошибка обновления'
+        ]
+
+    rezult = [{'Результат':_} for _ in info_lines]
+
+    def fnc_oform(tbl, *args):
+        t = CQT.TableContext(tbl)
+        t.tbl.setStyleSheet(CQT.MES_EDIT_CSS)
+        t.hide_if_not_dev(CFG, True)
+        for name_field in t.nf.keys():
+            if t.width(name_field) > 500:
+                t.set_width(name_field, 500)
+        for row in t.rows():
+            pass
+
+    self.autotype_report_table = True
+    self.DICT_ALIASES_FIELDS_REPORT = dict()
+
+    return rezult, fnc_oform
+
 def register_of_commercial_secrets(self, start_dt, end_dt) -> list[dict]:
     if not CQT.msgboxgYN(f"Выгрузка в таблицу не предусмотрена - сразу в файл"):
         return
@@ -12318,9 +12379,12 @@ def save_data_to_book( rows: list[dict],
     if not book_file_name.endswith(".xlsx"):
         book_file_name += ".xlsx"
     path_o = path_o / book_file_name
+    print(f'{F.now()} start write into {path_o.path_str}')
+
     CEX.write_sheet_to_book(rows, path_o.path_str, sheet_name, aliases)
     msg = f'{F.now("%d.%m.%Y %H:%M:%S")}:  → {book_file_name} / Лист "{sheet_name}": {len(rows)} строк'
     print(msg)
+    print(f'{F.now()} end write into {path_o.path_str}')
     return msg
 
 
@@ -12403,6 +12467,35 @@ def generate_access_log_secrets(date_from_dt:DT=None,date_to_dt:DT=None)->tuple[
     rezult = space.to_list_dict()
     return rezult,dict_headers
 
+def generate_register_of_commercial_secrets_docs(start_dt: DT = None, end_dt: DT = None,test_mode:bool=False) -> tuple[list[dict], dict]:
+    if start_dt is None:
+        start_dt = F.start_end_dates_c(vid='m', format_out=None)[0]
+    if end_dt is None:
+        end_dt = F.now('')
+    start_tmp = F.start_end_dates_c(start_dt, "", 'm', '')[0]
+    result_tbl = []
+    while True:
+        if start_tmp > end_dt:
+            break
+
+        year = start_tmp.year
+        month = start_tmp.month
+
+        with CDCS.TFlexTkpProcessClient() as client:
+            key, data_process = client.get_list_documents_kt(year=year, month=month)
+        if not key == 200:
+            CQT.msgbox(f'Ошибка получения данных из DOCs код {key}')
+            return [], []
+
+        result_tbl.append({
+            'rows':data_process,
+            'book':f'DOCs_{year}',
+            'sheet':f'{month}. {
+        F.month_rus_from_date(f'1999-{month}-01',"%Y-%m-%d",False)}'
+        })
+        start_tmp = F.add_months(start_tmp, 1)
+
+    return result_tbl, {k:k for k in result_tbl[0]['rows'][0].keys()}
 
 def generate_register_of_commercial_secrets(start_dt: DT = None, end_dt: DT = None,test_mode:bool=False) -> tuple[list[dict], dict]:
     if start_dt is None:

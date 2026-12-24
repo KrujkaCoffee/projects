@@ -2150,7 +2150,7 @@ class TableContext:
         table.setMaximumHeight(height)
 
     def _load(self):
-        self.nf:dict[object, int] = nums_col_by_name_dict(self.tbl)
+        self.nf:dict[Any, int] = nums_col_by_name_dict(self.tbl)
         self.nft:dict[str, int] = nums_col_by_name_dict(self.tbl,forced_text=True)
         self._row_count:int = self.tbl.rowCount()
         self._previous_row:int|None = None
@@ -9719,6 +9719,7 @@ def get_answ_ai(promt,hook_prog_bar=None):
 
 def get_answ_ai_orcarouter(prompt, hook_prog_bar=None):#https://www.orcarouter.ai/console/token?tab=connect&client=deepseek-harness
     api_key = 'sk-orca-xzFj4XWLpL3L4eycvxMt0cRIQMEEAdzvl8R7Yr3KN8C'
+    api_key = 'sk-orca-garVT7LGKao3VmCACo1ljkjljXUcLYhwChOnYuSVvyW'
     from openai import OpenAI, APIError, APITimeoutError
     import httpx
     client = OpenAI(
@@ -9731,7 +9732,9 @@ def get_answ_ai_orcarouter(prompt, hook_prog_bar=None):#https://www.orcarouter.a
     try:
         response = client.chat.completions.create(
             #model="deepseek/deepseek-v4-flash-free",
-            model="tencent/hy3-free",
+            #model="tencent/hy3-free",
+            #model="deepseek/deepseek-v4.1-flash-1214-free",
+            model="z-ai/glm-5.3-flash-free",
             messages=[{"role": "user", "content": prompt}],
         )
         # успех

@@ -57,7 +57,8 @@ from project_cust_38.Cust_dict_packs import (Packs as DPACKS,
                                              DictForMarshrutCard as _DictForMarshrutCard,
                                              DictForResource as _DictForResource)
 DTCLS = data_class.Data_plan
-
+CFG_p = USRCNF.Config.project
+CFG_o = USRCNF.Config
 class mywindow(QtWidgets.QMainWindow):
     resized = QtCore.pyqtSignal()
 
@@ -6854,6 +6855,402 @@ SELECT
         rez = CQT.msgboxg_get_table(self, 'Состояние по узлам', data_fsets, aliases_header=aliases,
                                     func_oform_tbl=fnc_oform_tbl, dict_or_list_user_data=data_info,
                                     styleSheet=CQT.MES_CSS)
+
+
+    @CQT.onerror
+    def btn_compare_rs_vs_zp(self,*args):
+
+        class SimpClsZpRsDataRowERP(F._SimpMeta):
+
+            DICT_ALIASES: dict[str, F.AttrInfo] = {
+                "КоличествоЗНП": F.AttrInfo(alias="КоличествоЗНП", visible=True, is_uid=False),
+                "НоменклатураКод": F.AttrInfo(alias="НоменклатураКод", visible=True, is_uid=False),
+                "Номенклатура": F.AttrInfo(alias="Номенклатура", visible=True, is_uid=False),
+                "Хар_ка": F.AttrInfo(alias="Хар_ка", visible=True, is_uid=False),
+                "Количество": F.AttrInfo(alias="Количество", visible=True, is_uid=False),
+                "ТипД": F.AttrInfo(alias="ТипД", visible=True, is_uid=False),
+                "Документ": F.AttrInfo(alias="Документ", visible=True, is_uid=False),
+                "ИтогКолВо": F.AttrInfo(alias="ИтогКолВо", visible=True, is_uid=False),
+                "ref_doc": F.AttrInfo(alias="ref_doc", visible=True, is_uid=False),
+                "СсылкаТип": F.AttrInfo(alias="СсылкаТип", visible=True, is_uid=False),
+                "Код": F.AttrInfo(alias="Код", visible=True, is_uid=False),
+                "ЕдИзм": F.AttrInfo(alias="ЕдИзм", visible=True, is_uid=False),
+            }
+
+            def __init__(self, КоличествоЗНП: int = None, НоменклатураКод: str = None, Номенклатура: str = None,
+                         Хар_ка: None = None, Количество: float = None, ТипД: str = None, Документ: str = None,
+                         ИтогКолВо: float = None, ref_doc: str = None, СсылкаТип: str = None,Код: str|None=None,ЕдИзм: str|None=None):
+                super().__init__()
+
+                self.КоличествоЗНП: int | None = КоличествоЗНП
+                self.НоменклатураКод: str | None = НоменклатураКод
+                self.Номенклатура: str | None = Номенклатура
+                self.Хар_ка: str | None = Хар_ка
+                self.Количество: float | None = Количество
+                self.ТипД: str | None = ТипД
+                self.Документ: str | None = Документ
+                self.ИтогКолВо: float | None = ИтогКолВо
+                self.ref_doc: str  = ref_doc
+                self.СсылкаТип: str | None = СсылкаТип
+                self.Код: str|None = Код
+                self.ЕдИзм: str|None = ЕдИзм
+
+            def is_not_rs(self)->bool:
+                return not self.ТипД == 'РС'
+
+            def is_tkp(self)->bool:
+                return self.ТипД == 'РСткп'
+
+            def is_rs(self)->bool:
+                return self.ТипД == 'РС'
+
+            def is_not_tkp(self)->bool:
+                return not self.ТипД == 'РСткп'
+
+            def is_zp(self)->bool:
+                return self.ТипД == 'ЗП'
+
+        class DocDescr:
+            def __init__(self, name:str, type_doc:str, ref_doc:str, text:str,code:str):
+                self.name:str = name
+                self.type_doc:str = type_doc
+                self.ref_doc:str = ref_doc
+                self.text:str = text
+                self.code:str = code
+
+
+        class SimpClsZpRsDataRowERPSpace(F.ObjectSpace[SimpClsZpRsDataRowERP]):
+            def __init__(self):
+                super().__init__(SimpClsZpRsDataRowERP)
+                self.filtered_dict = dict()
+                self.dict_zp_refs:dict[str,DocDescr] = dict()
+                self.dict_tkp_refs:dict[str,DocDescr] = dict()
+                self.dict_rs_refs:dict[str,DocDescr] = dict()
+
+            def get_type(self,ref:str)->str|None:
+                if ref in self.dict_zp_refs:
+                    return self.dict_zp_refs[ref].type_doc
+                if ref in self.dict_tkp_refs:
+                    return self.dict_tkp_refs[ref].type_doc
+                if ref in self.dict_rs_refs:
+                    return self.dict_rs_refs[ref].type_doc
+
+            def calc_table_compare(self,type:str):
+                filtered_data = []
+                name_type_rs = ''
+                if type == 'Предварительная':
+                    filtered_data = [_ for _ in self._dict_elems.values() if _.is_not_rs()]
+                    name_type_rs = 'dict_tkp_refs'
+                elif type == 'Боевая':
+                    filtered_data = [_ for _ in self._dict_elems.values() if _.is_not_tkp()]
+                    name_type_rs = 'dict_rs_refs'
+
+
+                for it in filtered_data:
+                    if it.ИтогКолВо is None:
+                        continue
+                    key = (it.НоменклатураКод, it.Хар_ка)
+                    if key not in self.filtered_dict:
+                        self.filtered_dict[key] = CompareRSvsZP(it.НоменклатураКод,it.Номенклатура,it.Хар_ка,it.ЕдИзм)
+                    compare_o: CompareRSvsZP = self.filtered_dict[key]
+                    compare_o.add_mat(it.ref_doc,it.ИтогКолВо)
+
+                    if it.is_zp() and it.ref_doc not in self.dict_zp_refs:
+                        self.dict_zp_refs[it.ref_doc] = DocDescr(it.Документ,it.СсылкаТип,it.ref_doc,'\n'.join(it.Документ.split(' ')),it.Код)
+                    if it.is_tkp() and it.ref_doc not in self.dict_zp_refs:
+                        self.dict_tkp_refs[it.ref_doc] = DocDescr(it.Документ,it.СсылкаТип,it.ref_doc,'\n'.join(it.Документ.split(' ')),it.Код)
+                    if it.is_rs() and it.ref_doc not in self.dict_zp_refs:
+                        self.dict_rs_refs[it.ref_doc] = DocDescr(it.Документ,it.СсылкаТип,it.ref_doc,'\n'.join(it.Документ.split(' ')),it.Код)
+
+                rez_tbl = []
+                for it in self.filtered_dict.values():
+                    rez_tbl.append(it.gen_row(getattr(self,name_type_rs), self.dict_zp_refs))
+
+                aliases = dict()
+                aliases.update({_.ref_doc:f'{_.text}\n({_.code})' for _ in self.dict_zp_refs.values()})
+                aliases.update({_.ref_doc:f'{_.text}\n({_.code})' for _ in self.dict_tkp_refs.values()})
+                aliases.update({_.ref_doc:f'{_.text}\n({_.code})' for _ in self.dict_rs_refs.values()})
+
+                rez_tbl.sort(key=lambda x: x['Итого'], reverse=True)
+                return rez_tbl, aliases
+
+
+        class CompareRSvsZP:
+            def __init__(self,НоменклатураКод,Номенклатура,Хар_ка,ed_izm:str):
+                self.НоменклатураКод: str | None = НоменклатураКод
+                self.Номенклатура: str | None = Номенклатура
+                self.Хар_ка: str | None = Хар_ка
+                self.ed_izm: str | None = ed_izm
+
+                self.dict_values = dict()
+
+            def summ_val(self)->float|int:
+                return round( sum([_ for _ in self.dict_values.values()]),3)
+
+            def add_mat(self,ref_doc,value):
+                if ref_doc not in self.dict_values:
+                    self.dict_values[ref_doc] = 0
+                self.dict_values[ref_doc] += value
+
+            def gen_row(self,dict_rs_refs:dict[str,DocDescr],dict_zp_refs:dict[str,DocDescr])->dict:
+                base_dict = {'НоменклатураКод':self.НоменклатураКод,'Номенклатура':self.Номенклатура,'Хар_ка':self.Хар_ка, 'Ед.Изм.':self.ed_izm}
+                for ref_rs in dict_rs_refs.values():
+                    base_dict[ref_rs.ref_doc] = 0 if ref_rs.ref_doc not in self.dict_values else self.dict_values[ref_rs.ref_doc]
+                for ref_doc in dict_zp_refs.values():
+                    base_dict[ref_doc.ref_doc] = 0 if ref_doc.ref_doc not in self.dict_values else self.dict_values[ref_doc.ref_doc]
+                base_dict['Итого'] = self.summ_val()
+                return base_dict
+
+        def open_link(ref, doc_name) -> bool:
+            succ, link = APIERP.open_in_1c(ref, doc_name)
+            if not succ:
+                CQT.msgbox(f'Ошибка открытия ссылки, скопирована в буфер обмена')
+            return succ
+
+
+        t = CQT.TableContext(self.ui.tbl_kal_pl)
+        row = t.current_row()
+        if row.no_selection:
+            return
+        id = int(row.value('plan.Пномер'))
+
+        preview_data = CSQ.custom_request_c(CFG_p.db_kplan,f"""SELECT "знпр".Ref_Key_py,"знпр"."№ERP", пл_топ.Спецификация_код_ЕРП, пл_топ.Предв_спецификация_ЕРП 
+         FROM "пл_оуп" 
+            LEFT JOIN "пл_топ" ON "пл_топ"."НомПл" = "пл_оуп"."НомПл" 
+            LEFT JOIN "знпр" ON "знпр".s_num = "пл_оуп"."Пномер_ЗП" WHERE "знпр".Ref_Key_py = (SELECT "знпр".Ref_Key_py 
+         FROM "пл_оуп" 
+            LEFT JOIN "знпр" ON "знпр".s_num = "пл_оуп"."Пномер_ЗП" WHERE "пл_оуп"."НомПл" = {id}) """,rez_dict=True)
+
+        if not preview_data:
+            CQT.msgbox('Не найден ЗП по плану')
+            return
+        ref_zp = preview_data[0]['Ref_Key_py']
+        id_znp = preview_data[0]["№ERP"]
+
+        initial_codes = '; '.join([_["Предв_спецификация_ЕРП"] for _ in preview_data if _["Предв_спецификация_ЕРП"]])
+        real_codes = '; '.join([_["Спецификация_код_ЕРП"] for _ in preview_data if _["Спецификация_код_ЕРП"]])
+        template = [
+            {"":CEMOJ.СтатусыПроизводства.progress.symbol,"Тип":"Предварительная","Код":f"По всему {id_znp}: {CEMOJ.ОперацииПроизводства.res} {initial_codes}"},
+            {"":CEMOJ.ДокументыДанные.fact.symbol,"Тип":"Боевая","Код":f"По всему {id_znp}: {CEMOJ.ОперацииПроизводства.res} {real_codes}"},
+                    ]
+        rez = CQT.msgboxg_get_table(self,'Выбор типа РС',template,"Выбор",
+                                    selection_from_tbl=True,selectRows=True,ExtendedSelection=False)
+        if not rez:
+            return
+        if rez['Код'].strip() == "":
+            return
+        type_spec = rez['Тип']
+
+        if not ref_zp:
+            CQT.msgboxg('Не найден ЗП по плану')
+            return
+
+        def load_zp_data(ref_zp)->list[dict]|None:
+
+            virts_text = f"""ВЫБРАТЬ
+                        Константы.ВиртуальныйПартнерДляЗППДО КАК ВиртуальныйПартнерДляЗППДО
+                    ИЗ
+                        Константы КАК Константы"""
+            key, res = APIERP.get_wet_request(text=virts_text)
+            if key != 200:
+                CQT.msgbox(f'Ошибка получения данных ЗаказКлиента из ЕРП ')
+                return
+
+            data = res['data'][0]
+            str_virts = ', '.join([f'"{_}"' for _ in data['ВиртуальныйПартнерДляЗППДО'].split(';')])
+
+            text = f"""
+                    ВЫБРАТЬ
+                        ЗаказПоставщикуТовары.КоличествоУпаковок КАК КоличествоУпаковок,
+                        ЗаказПоставщикуТовары.Количество КАК Количество,
+                        ЗаказПоставщикуТовары.Номенклатура КАК Номенклатура,
+
+                        ЗаказПоставщикуТовары.Упаковка.Код КАК УпаковкаКод,
+
+                        "ЗП" КАК ТипД,
+                        
+                        ЗаказПоставщикуТовары.Характеристика.Наименование КАК ХарактеристикаНаименование,
+                        1 КАК КоэфСр,
+                        ЗаказПоставщикуТовары.Ссылка КАК Ссылка,
+                        ЗаказПоставщикуТовары.Ссылка.Номер КАК Номер
+                    ПОМЕСТИТЬ ВТ_ЗП
+                    ИЗ
+                        Документ.ЗаказНаПроизводство2_2 КАК ЗаказНаПроизводство2_2
+                            ЛЕВОЕ СОЕДИНЕНИЕ Документ.ЗаказПоставщику.Товары КАК ЗаказПоставщикуТовары
+                            ПО (ЗаказНаПроизводство2_2.ДокументОснование.Сделка = ЗаказПоставщикуТовары.Ссылка.Сделка)
+                    ГДЕ
+                        ЗаказНаПроизводство2_2.Ссылка = &Ссылка
+                        И ЗаказПоставщикуТовары.Ссылка.Партнер.Код В ({str_virts})
+                    ;
+                    
+                    ////////////////////////////////////////////////////////////////////////////////
+                    ВЫБРАТЬ
+                        ЗаказНаПроизводство2_2Продукция.КоличествоУпаковок КАК КоличествоУпаковокЗНП,
+                        ЗаказНаПроизводство2_2Продукция.Количество КАК КоличествоЗНП,
+                        РесурсныеСпецификацииМатериалыИУслуги.Номенклатура КАК Номенклатура,
+                        РесурсныеСпецификацииМатериалыИУслуги.Характеристика.Наименование КАК ХарактеристикаНаименование,
+                        РесурсныеСпецификацииМатериалыИУслуги.Упаковка.Код КАК УпаковкаКод,
+                        РесурсныеСпецификацииМатериалыИУслуги.КоличествоУпаковок КАК КоличествоУпаковок,
+                        РесурсныеСпецификацииМатериалыИУслуги.КоличествоДеталей КАК КоличествоДеталей,
+                        "РС" КАК ТипД,
+                        -1 КАК КоэфСр,
+                        РесурсныеСпецификацииМатериалыИУслуги.Ссылка КАК Ссылка,
+                        РесурсныеСпецификацииМатериалыИУслуги.Ссылка.Код КАК Код
+                    ПОМЕСТИТЬ ВТ_РС_с
+                    ИЗ
+                        Документ.ЗаказНаПроизводство2_2.Продукция КАК ЗаказНаПроизводство2_2Продукция
+                            ЛЕВОЕ СОЕДИНЕНИЕ Справочник.РесурсныеСпецификации.МатериалыИУслуги КАК РесурсныеСпецификацииМатериалыИУслуги
+                            ПО ЗаказНаПроизводство2_2Продукция.Спецификация = РесурсныеСпецификацииМатериалыИУслуги.Ссылка
+                    ГДЕ
+                        ЗаказНаПроизводство2_2Продукция.Ссылка = &Ссылка
+                    ;
+                    
+                    ////////////////////////////////////////////////////////////////////////////////
+                    ВЫБРАТЬ
+                        ЗаказНаПроизводство2_2Продукция.КоличествоУпаковок КАК КоличествоУпаковокЗНП,
+                        ЗаказНаПроизводство2_2Продукция.Количество КАК КоличествоЗНП,
+                        РесурсныеСпецификацииМатериалыИУслуги.Номенклатура КАК Номенклатура,
+                        РесурсныеСпецификацииМатериалыИУслуги.Характеристика.Наименование КАК ХарактеристикаНаименование,
+                        РесурсныеСпецификацииМатериалыИУслуги.Упаковка.Код КАК УпаковкаКод,
+                        РесурсныеСпецификацииМатериалыИУслуги.КоличествоУпаковок КАК КоличествоУпаковок,
+                        РесурсныеСпецификацииМатериалыИУслуги.КоличествоДеталей КАК КоличествоДеталей,
+                        "РСткп" КАК ТипД,
+                        -1 КАК КоэфСр,
+                        РесурсныеСпецификацииМатериалыИУслуги.Ссылка КАК Ссылка,
+                        РесурсныеСпецификацииМатериалыИУслуги.Ссылка.Код КАК Код
+                    ПОМЕСТИТЬ ВТ_РС_ткп
+                    ИЗ
+                        Документ.ЗаказНаПроизводство2_2.Продукция КАК ЗаказНаПроизводство2_2Продукция
+                            ЛЕВОЕ СОЕДИНЕНИЕ Справочник.РесурсныеСпецификации.МатериалыИУслуги КАК РесурсныеСпецификацииМатериалыИУслуги
+                            ПО ЗаказНаПроизводство2_2Продукция.НЭ_СпецификацияТКП = РесурсныеСпецификацииМатериалыИУслуги.Ссылка
+                    ГДЕ
+                        ЗаказНаПроизводство2_2Продукция.Ссылка = &Ссылка
+                    ;
+                    
+                    ////////////////////////////////////////////////////////////////////////////////
+                    ВЫБРАТЬ
+                        ВТ_РС_с.КоличествоУпаковокЗНП КАК КоличествоУпаковокЗНП,
+                        ВТ_РС_с.КоличествоЗНП КАК КоличествоЗНП,
+                        ВТ_РС_с.Номенклатура КАК Номенклатура,
+                        ВТ_РС_с.ХарактеристикаНаименование КАК ХарактеристикаНаименование,
+                        ВТ_РС_с.УпаковкаКод КАК УпаковкаКод,
+                        ВТ_РС_с.КоличествоУпаковок КАК КоличествоУпаковок,
+                        ВТ_РС_с.КоличествоДеталей КАК КоличествоДеталей,
+                        ВТ_РС_с.ТипД КАК ТипД,
+                        ВТ_РС_с.КоэфСр КАК КоэфСр,
+                        ВТ_РС_с.Ссылка КАК Ссылка,
+                        ВТ_РС_с.Код КАК Код
+                    ПОМЕСТИТЬ ВТ_объединение
+                    ИЗ
+                        ВТ_РС_с КАК ВТ_РС_с
+                    
+                    ОБЪЕДИНИТЬ ВСЕ
+                    
+                    ВЫБРАТЬ
+                        ВТ_РС_ткп.КоличествоУпаковокЗНП,
+                        ВТ_РС_ткп.КоличествоЗНП,
+                        ВТ_РС_ткп.Номенклатура,
+                        ВТ_РС_ткп.ХарактеристикаНаименование,
+                        ВТ_РС_ткп.УпаковкаКод,
+                        ВТ_РС_ткп.КоличествоУпаковок,
+                        ВТ_РС_ткп.КоличествоДеталей,
+                        ВТ_РС_ткп.ТипД,
+                        ВТ_РС_ткп.КоэфСр,
+                        ВТ_РС_ткп.Ссылка,
+                        ВТ_РС_ткп.Код 
+                    ИЗ
+                        ВТ_РС_ткп КАК ВТ_РС_ткп
+                    
+                    ОБЪЕДИНИТЬ ВСЕ
+                    
+                    ВЫБРАТЬ
+                        1,
+                        1,
+                        ВТ_ЗП.Номенклатура,
+                        ВТ_ЗП.ХарактеристикаНаименование,
+                        ВТ_ЗП.УпаковкаКод,
+                        ВТ_ЗП.КоличествоУпаковок,
+                        ВТ_ЗП.Количество,
+                        ВТ_ЗП.ТипД,
+                        ВТ_ЗП.КоэфСр,
+                        ВТ_ЗП.Ссылка,
+                        ВТ_ЗП.Номер
+                    ИЗ
+                        ВТ_ЗП КАК ВТ_ЗП
+                    ;
+                    
+                    ////////////////////////////////////////////////////////////////////////////////
+                    ВЫБРАТЬ
+                        ВТ_объединение.КоличествоЗНП КАК КоличествоЗНП,
+                        ВТ_объединение.Номенклатура.Код КАК НоменклатураКод,
+                        ВТ_объединение.Номенклатура.Наименование КАК Номенклатура,
+                        ВТ_объединение.Номенклатура.ЕдиницаДляОтчетов.Наименование КАК ЕдИзм,
+                        ВТ_объединение.ХарактеристикаНаименование КАК Хар_ка,
+                        ВТ_объединение.КоличествоУпаковок КАК Количество,
+                        ВТ_объединение.ТипД КАК ТипД,
+                        ПРЕДСТАВЛЕНИЕ(ВТ_объединение.Ссылка) КАК Документ,
+                        ВТ_объединение.КоличествоЗНП * ВТ_объединение.КоличествоУпаковок * ВТ_объединение.КоэфСр КАК ИтогКолВо,
+                        ПРЕДСТАВЛЕНИЕ(УНИКАЛЬНЫЙИДЕНТИФИКАТОР(ВТ_объединение.Ссылка)) КАК ref_doc,
+                        ВТ_объединение.Код КАК Код,
+                        ВЫБОР
+                        КОГДА ВТ_объединение.Ссылка ССЫЛКА Справочник.РесурсныеСпецификации
+                            ТОГДА "Справочник.РесурсныеСпецификации"
+                        КОГДА ВТ_объединение.Ссылка ССЫЛКА Документ.ЗаказПоставщику
+                            ТОГДА "Документ.ЗаказПоставщику"
+                        ИНАЧЕ "Другой тип"
+                        КОНЕЦ КАК СсылкаТип
+                    ИЗ
+                        ВТ_объединение КАК ВТ_объединение
+                        
+                                                    """
+
+            refs = APIERP.Refs_wet(text)
+
+            ref_obj = APIERP.Ref_wet('Ссылка', 'Документы.ЗаказНаПроизводство2_2', ref_zp)
+            refs.add_ref(ref_obj)
+            key, res = APIERP.get_wet_request(text=text, refs=refs)
+            if key != 200:
+                CQT.msgbox(f'Ошибка получения данных ЗаказКлиента из ЕРП ')
+                return
+            data = res['data']
+            return data
+
+        data_zp = load_zp_data(ref_zp)
+        if data_zp is None or not data_zp:
+            return
+
+        space = SimpClsZpRsDataRowERPSpace()
+        space.add_elems_listdict(data_zp)
+        table_compare, aliases = space.calc_table_compare(type_spec)
+
+        def tbl_cellDoubleClicked(t: CQT.TableContext, i: int, clmn_name: str):
+            type_doc = space.get_type(clmn_name)
+            open_link(clmn_name, type_doc)
+
+        def fnc_oform_tbl(tbl):
+            t= CQT.TableContext(tbl)
+            for field in t.nf.keys():
+                if F.is_unique_identifier(field):
+                    t.add_column_events(field, on_double_click=tbl_cellDoubleClicked)
+                    if 'поставщику' in t.text_by_name(field):
+                        t.set_color_background(*CMS.Colors.accent_light_blue_l90.rgb, col_name=field)
+                    else:
+                        t.set_color_background(*CMS.Colors.accent_orange_l90.rgb, col_name=field)
+            for row in t.rows():
+                val = F.valm(row.value('Итого'))
+                if val > 0:
+                    row.set_color_background(*CMS.Colors.accent_red_l80.rgb,col_name='Итого')
+                elif val == 0:
+                    row.set_color_background(*CMS.Colors.accent_green_l80.rgb, col_name='Итого')
+
+
+        CQT.msgboxg_get_table(self,'Сравнение РС и ЗП',table_compare,aliases_header=aliases,styleSheet=CQT.MES_EDIT_CSS,
+                              disable_btn1=True, btn0_name='OK',
+                              func_oform_tbl=fnc_oform_tbl)
+
+
+
+
 
 sys.argv += ['--no-sandbox']
 #app = QtWidgets.QApplication(sys.argv)

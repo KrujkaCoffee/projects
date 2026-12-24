@@ -1017,20 +1017,24 @@ class Cust_path:
         if not path:
             return ""
 
-        # 1. Убираем экранирование '\\' (два бэкслеша -> один)
-        cleaned = path.replace('\\\\', '\\')
+        # 1. Определяем UNC-префикс и отрезаем его
+        is_unc = path.startswith("\\\\") or path.startswith("//")
+        if is_unc:
+            prefix, rest = "\\\\", path[2:]
+        else:
+            prefix, rest = "", path
 
-        # 2. Схлопываем повторяющиеся прямые слэши (кроме UNC //server)
+        # 2. Экранирование убираем ТОЛЬКО в остатке
+        cleaned = rest.replace('\\\\', '\\')
+
+        # 3. Схлопываем повторные слэши
         cleaned = re.sub(r'(?<!^)(?<!:)/{2,}', '/', cleaned)
-
-        # 3. Схлопываем повторяющиеся бэкслеши — через функцию,
-        #    чтобы не мучиться с экранированием в replacement
         cleaned = re.sub(r'\\{2,}', lambda m: '\\', cleaned)
 
-        # 4. Нормализуем под текущую ОС
+        # 4. Нормализуем под ОС
         cleaned = os.path.normpath(cleaned)
 
-        return cleaned
+        return prefix + cleaned
 
     def exists(self) -> bool:
         return self.path.exists()
