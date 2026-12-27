@@ -14,6 +14,7 @@ from project_cust_38 import user_mange as userm
 import project_cust_38.Cust_Qt as CQT
 import copy as CPY
 
+from project_cust_38.Cust_config import ProjectConfig
 from project_cust_38.report_ci import CFG_prj
 
 CQT.convert_UI_into_PY_c()
@@ -46,7 +47,7 @@ from project_cust_38.Cust_dict_packs import (Packs as DPACKS,
                                              DictForResource as _DictForResource)
 import factory_sets as FSETS
 cfg = F.load_cfg(False)  # файл конфига, находится в папке конфиг
-CFG_prj = CFG.Config.project
+CFG_prj: ProjectConfig = CFG.Config.project
 
 
 class EditJournalActions(enum.Enum):
@@ -112,6 +113,7 @@ class mywindow(QtWidgets.QMainWindow):
         if self.USER_CONFIG.is_developer:
             dev_menu = CMS.ActionDevMenu(self)
             dev_menu.add_action('action_tmp', self.action_tmp)
+            dev_menu.add_action('action_del_msg_b24', CMS.action_del_msg_b24)
 
         if 'btn':
             self.ui.btn_comp_add_file.clicked.connect(lambda: CMPM.btn_comp_add_file(self))
@@ -2790,7 +2792,7 @@ where naryad."Пномер" = {pnom};"""
         return False
 
     @CQT.onerror
-    def get_list_last_base_nar(self, nom_mk, nom_nar):
+    def get_list_last_base_nar(self, nom_mk, nom_nar):#TODO учитывать комплекты по новой схеме FactorySets(id_mk)
 
         def get_last_oper(self, dse_id: int, oper_nom, res, list_predv_opers): #19.02.2026
             prev_osv = ''
@@ -2893,7 +2895,7 @@ where naryad."Пномер" = {pnom};"""
                     list_opers_id = nar['Операции'].split('|')
                     for i in range(len(list_dse_id)):
                         nom_oper_id = list_opers_id[i].split('$')[0]
-                        if F.valm(list_dse_id[i]) == base_id and nom_oper_id == base_nomop:
+                        if int(list_dse_id[i]) == base_id and nom_oper_id == base_nomop:
                             list_base_oper_nar.append(nar['Пномер'])
             return list_base_oper_nar
 
@@ -3134,7 +3136,7 @@ where naryad."Пномер" = {pnom};"""
                     return
                 for i, id in enumerate(list_dse_id):
                     for dse in res:
-                        if dse['Номерпп'] == F.valm(id):
+                        if dse['Номерпп'] == int(id):
                             for oper in dse['Операции']:
                                 if oper['Опер_номер'] == list_opers[i].split("$")[0]:
                                     if oper['Опер_профессия_код'] in self.DICT_PROFESSIONS:
@@ -4169,17 +4171,39 @@ WHERE "naryad"."Подтвержд_вып_дата" != ''
     def select_tbl_projs_raspred(self,*args):
         if self.glob_login == '':
             return
+
+        self.update_list_accessible_for_raspred_nar()
+
         tbl = self.ui.tbl_projs_raspred
-
-
-
         row = CQT.get_dict_line_form_tbl(tbl)
         if not row:
             return
         s_num_znpr = row['s_num']
         self.load_table_raspred_nar(int(s_num_znpr))
 
-
+    @CQT.onerror
+    def update_list_accessible_for_raspred_nar(self)->list[int]:
+        check_erp_zp_state = f''
+        if self.place.poki == 0:
+            check_erp_zp_state = f""" AND знпр."Статус_поз_ЕРП" != 'Закрыт' """
+        custom_request_c = f'''
+                    SELECT 
+                        naryad."Пномер" as "Номера_нарядов"
+                    FROM naryad
+                    LEFT JOIN mk ON mk."Пномер" = naryad."Номер_мк" 
+                    LEFT JOIN plan ON plan."Пномер" = mk."НомКплан" 
+                    LEFT JOIN пл_оуп ON plan."Пномер" = пл_оуп."НомПл"  
+                    LEFT JOIN знпр ON знпр."s_num" = пл_оуп."Пномер_ЗП" 
+                    LEFT JOIN napravl_deyat ON napravl_deyat."Пномер" = plan."Направление_деятельности" 
+                    WHERE plan.poki = {self.place.poki} {check_erp_zp_state} 
+                        and mk."Статус" = 'Открыта' 
+                        and naryad."Компл_ФИО" != '' 
+                        and naryad."Компл_Дата" != '' 
+                        and naryad."ФИО" = '' 
+                        and naryad."ФИО2" = '';'''
+        DTCLS.list_accessible_for_raspred_nar = CSQ.custom_request_c(
+            self.db_naryd, custom_request_c, one_column=True, hat_c=False, attach_dbs=(self.db_kplan))
+        return DTCLS.list_accessible_for_raspred_nar
 
     @CQT.onerror
     def load_table_projects_for_raspred_nar(self,select_nar_id:int|None=None):
@@ -4217,7 +4241,6 @@ WHERE "naryad"."Подтвержд_вып_дата" != ''
                 and naryad."Компл_Дата" != '' 
                 and naryad."ФИО" = '' 
                 and naryad."ФИО2" = '' 
-                and naryad."Операции" != ''
             GROUP BY
                 знпр."s_num",
                 знпр."Год",
@@ -4241,7 +4264,7 @@ WHERE "naryad"."Подтвержд_вып_дата" != ''
         clrs_80 = CMS.Color_tbl(80)
         clrs_50 = CMS.Color_tbl(50)
 
-        DTCLS.list_accessible_for_raspred_nar:list[int] = [] # для доступа к наяnaryads
+
 
         select_row_id = None
         for i, item in  enumerate(rez):
@@ -4259,7 +4282,8 @@ WHERE "naryad"."Подтвержд_вып_дата" != ''
             inner_naryads = [int(_) for _ in item['Номера_нарядов'].split(';')]
             if select_nar_id in inner_naryads:
                 select_row_id = i
-            DTCLS.list_accessible_for_raspred_nar.extend(inner_naryads)
+
+        self.update_list_accessible_for_raspred_nar() # для доступа к наяnaryads
 
         if select_nar_id is not None:
             if select_row_id is None:
@@ -4469,14 +4493,11 @@ WHERE naryad."Пномер" in ({CSQ.prepare_list_to_tuple(DTCLS.list_accessible
 
         for item in rez:
             operations = item['Операции'].split('|')
-            dse_ids = (item['ДСЕ_ID'] or '').split('|')
+            dse_ids = item['ДСЕ_ID'].split('|')
             nom_mk = item['Номер_мк']
-            kro_dse_ids = [int(dse_id) for dse_id in dse_ids if dse_id.strip()]
-            if not kro_dse_ids:
-                continue
             # ======================Заполняем поле КРО==================================
             mk_num = int(nom_mk)
-            item['КРО'] = kro_manager_o.get_kro_info_by_mk(int(nom_mk), kro_dse_ids)
+            item['КРО'] = kro_manager_o.get_kro_info_by_mk(mk_num,[int(_) for _ in dse_ids])
             # ==============================================================================
             if nom_mk not in cache:
                 row_mk = mk_rows_by_pk[nom_mk]
@@ -4494,8 +4515,6 @@ WHERE naryad."Пномер" in ({CSQ.prepare_list_to_tuple(DTCLS.list_accessible
             etaps = set()
             rcs = set()
             for dse_id, operation in zip(dse_ids, operations):
-                if not str(dse_id).strip():
-                    continue
                 oper_num, oper_name = operation.split('$')
                 etap, rc, err = obj_mk.get_etap_by_num_operation(dse_id, oper_num)
                 if err is None:
