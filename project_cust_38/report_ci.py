@@ -110,6 +110,11 @@ class GroupsReport(str):
 
 
 DICT_VID_OTCH =  {
+    "project_assignment_history_for_monthly_plan": {
+        "Название": 'История нарядов по проекту в контексте плана месяца',
+        "Группа": GroupsReport.ANALYTICS,
+        "Примечание": "24.12.2026 для Захаровой"
+    },
     "access_log_commercial_secrets": {
         "Название": 'Журнал доступа к КТ',
         "Группа": GroupsReport.TECHNICAL,
@@ -668,6 +673,20 @@ def vibor_sort_c_report_c(self: mywindow, *args):
         date_none(self)
         podrazdel_none(self)
 
+    if name_otch == 'project_assignment_history_for_monthly_plan':
+        self.ui.cmb_podrazdelenie.setVisible(False)
+        self.ui.cmb_addit_sort_c_report.setVisible(False)
+        self.ui.fr_select_type.setVisible(True)
+        def fnc_oform_tbl(t:CQT.TableContext):
+            t.set_selection_behavior(CQT.SelectionBehaviors.SelectRows)
+            t.set_selection_mode(CQT.SelectionModes.ExtendedSelection)
+        report_init_mngr_o = self.DTCLS.report_init_mngr
+        report_init_mngr_o.init_report(name_otch,report_init_mngr_o.load_list_projects,'_id','Проект', True,
+                                       '2619|2623|2625|2626|2643|2644|2645|2646|2744|2745')
+        report_init_mngr_o.fnc_oform_tbl = fnc_oform_tbl
+        podrazdel_none(self)
+        date_none(self)
+
     if name_otch == 'access_log_commercial_secrets':
         self.ui.cmb_podrazdelenie.setVisible(False)
         self.ui.cmb_addit_sort_c_report.setVisible(False)
@@ -712,18 +731,11 @@ def vibor_sort_c_report_c(self: mywindow, *args):
         self.ui.cmb_addit_sort_c_report.setVisible(False)
         self.ui.fr_select_type.setVisible(True)
 
-
-        def fnc_btn():
-            rez = self.DTCLS.report_init_mngr.show_tbl()
-            if rez is None or rez == False:
-                return
-            self.DTCLS.report_init_mngr.set_data(rez['Наименование'],rez['_ref'])
-
-        self.DTCLS.report_init_mngr.selected_report_name = name_otch
-        self.DTCLS.report_init_mngr.load_type_nomen()
-        self.DTCLS.report_init_mngr.fnc_btn = fnc_btn
-
-
+        report_init_mngr_o = self.DTCLS.report_init_mngr
+        report_init_mngr_o.init_report(name_otch,report_init_mngr_o.load_type_nomen,'_ref',
+                                       'Наименование',
+                                       pre_filter_row= '7a4592c1-3cf2-11ea-80ea-4ccc6a67082d|adf869d1-572c-11ec-8463-00d861dd2b4a|52106bb5-4cf3-11ec-8463-00d861dd2b4a|52efd6c0-dfa7-11e9-80e6-4ccc6a67082d|b2c08c57-a327-11e9-80e4-4ccc6a67082d|3aa175bf-6e9a-11ea-8432-00d861c603dc|cd359ade-e133-11e9-80e7-4ccc6a67082d|fb9ab8da-5335-11ec-8463-00d861dd2b4a|ca4891a8-3cf2-11ea-80ea-4ccc6a67082d|d9609084-3cf2-11ea-80ea-4ccc6a67082d|2f1e3872-4e8c-11ec-8463-00d861dd2b4a|1b54f37c-74be-11ea-8432-00d861c603dc|e4a0fb63-b0cd-11ec-8466-00d861dd2b4a|49f78c41-3dd0-11ea-80ea-4ccc6a67082d|65a207a0-7020-11ea-8432-00d861c603dc'
+                                       )
         podrazdel_none(self)
         date_none(self)
 
@@ -1332,6 +1344,9 @@ def report_c(self: mywindow,hook_prog_bar=None,  *args):
 
     if report_name == 'upload_dates_sign_KT':
         rez_spis, fnc_oform = upload_dates_sign_KT(self)
+
+    if report_name == 'project_assignment_history_for_monthly_plan':
+        rez_spis, fnc_oform = project_assignment_history_for_monthly_plan(self,self.DTCLS.report_init_mngr.selected_data)
 
     if report_name == 'access_log_commercial_secrets':
         rez_spis, fnc_oform = access_log_commercial_secrets(self,nach_dt, konec_dt)
@@ -9241,6 +9256,71 @@ INNER JOIN пл_ко ON пл_ко."НомПл" = plan."Пномер"
     rez_list_plan.append(['' for _ in rez_list_plan[0]])
     return rez_list_plan
 
+def project_assignment_history_for_monthly_plan(self,selected_data:list[dict]) -> list[dict]:
+    rezult = []
+
+
+    list_naryads = CSQ.custom_request_c(CFG_prj.db_kplan, f"""
+    SELECT 
+        
+        "пл_оуп"."НомПл" as "КПЛ",
+        "" as "КПЛ В плане месяца",
+        
+        mk."Пномер" as  "№ МК",
+        mk."Номенклатура",
+       "20" || mk."Дата" as  "Дата МК",
+        "Тип_мк"."Имя" as "Тип",
+        "тип_доработок"."Имя" as "Тип доработки",
+        mk."Примечание",
+        mk."ФИО" as "Автор МК",
+        
+        naryad."Пномер" as  "№ Наряд", 
+        naryad."Дата" as  "Дата Наряд", 
+        naryad."Фвремя",
+        naryad."ФИО",
+        naryad."Фвремя2",
+        naryad."ФИО2"
+        
+        FROM naryad 
+        INNER JOIN mk ON naryad."Номер_мк" = mk."Пномер"
+        INNER JOIN "пл_оуп" ON "пл_оуп"."НомПл" = mk."НомКплан"
+        INNER JOIN "Тип_мк" ON "Тип_мк"."Пномер" = mk."Тип"
+        INNER JOIN "тип_доработок" ON "тип_доработок"."Пномер" = mk."Тип_доработки"
+        
+        
+        WHERE  "пл_оуп"."Пномер_ЗП" IN ({CSQ.prepare_list_to_tuple([_['_id'] for _ in selected_data])})
+
+""",rez_dict=True,attach_dbs=CFG_prj.db_naryad)
+
+    list_months = sorted( [_ for _ in set([F.dateStrToStr(_["Дата Наряд"],"%Y-%m-%d %H:%M:%S","%Y-%m-01",None) for _ in list_naryads]) if _ is not None])
+    planned_kpls = dict()
+    for month_str in list_months:
+        month_plan_o = CMS.Month_plan(month_str,CFG_prj.db_kplan)
+        for k in month_plan_o.data.keys():
+            if k not in planned_kpls:
+                planned_kpls[k] = set()
+            planned_kpls[k].add(month_plan_o.month)
+
+    for it in list_naryads:
+        if it["КПЛ"] in planned_kpls:
+            it["КПЛ В плане месяца"] = ", ".join(planned_kpls[it["КПЛ"]])
+
+
+    def fnc_oform(tbl, *args):
+        t = CQT.TableContext(tbl)
+        t.tbl.setStyleSheet(CQT.MES_EDIT_CSS)
+        t.hide_if_not_dev(CFG, True)
+        for name_field in t.nf.keys():
+            if t.width(name_field) > 500:
+                t.set_width(name_field, 500)
+        for row in t.rows():
+            pass
+
+    self.autotype_report_table = True
+    self.DICT_ALIASES_FIELDS_REPORT = dict()
+
+    return list_naryads, fnc_oform
+
 def access_log_commercial_secrets(self,date_from_dt:DT,date_to_dt:DT=None) -> list[dict]:
 
     rezult, dict_headers = generate_access_log_secrets()
@@ -12380,9 +12460,14 @@ def save_data_to_book( rows: list[dict],
         book_file_name += ".xlsx"
     path_o = path_o / book_file_name
     print(f'{F.now()} start write into {path_o.path_str}')
-
-    CEX.write_sheet_to_book(rows, path_o.path_str, sheet_name, aliases)
     msg = f'{F.now("%d.%m.%Y %H:%M:%S")}:  → {book_file_name} / Лист "{sheet_name}": {len(rows)} строк'
+    try:
+        CEX.write_sheet_to_book(rows, path_o.path_str, sheet_name, aliases)
+    except PermissionError as e:
+        raise PermissionError(
+            f'{F.now("%d.%m.%Y %H:%M:%S")}:  → {e}'
+        ) from e
+
     print(msg)
     print(f'{F.now()} end write into {path_o.path_str}')
     return msg
@@ -12487,11 +12572,11 @@ def generate_register_of_commercial_secrets_docs(start_dt: DT = None, end_dt: DT
             CQT.msgbox(f'Ошибка получения данных из DOCs код {key}')
             return [], []
 
+        name_month = F.capital_letter_c( F.month_rus_from_date(f'1999-{month}-01',"%Y-%m-%d",False))
         result_tbl.append({
             'rows':data_process,
             'book':f'DOCs_{year}',
-            'sheet':f'{month}. {
-        F.month_rus_from_date(f'1999-{month}-01',"%Y-%m-%d",False)}'
+            'sheet':f'{month}. {name_month}'
         })
         start_tmp = F.add_months(start_tmp, 1)
 

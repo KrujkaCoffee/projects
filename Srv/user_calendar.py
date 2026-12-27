@@ -1098,9 +1098,9 @@ def check_rm(ima_table_rm, row_rm, res):
         reload_tbl_rm(ima_table_rm, row_rm, res)
 
 def check_jurnal_kplan(ima_table_jurnal_kplan, res, spis_empl,DICT_PODRAZD,DICT_MNTS_PLAN,month_str,
-                       tabel_workforce)->bool:
+                       tabel_workforce,poki)->bool:
     fl_dirty =False
-    list_podr = CSQ.custom_request_c(db_kplan, f"""SELECT * FROM podrazdel WHERE synthetic = 0""", rez_dict=True)
+    list_podr = CSQ.custom_request_c(db_kplan, f"""SELECT * FROM podrazdel WHERE synthetic = 0 and poki = {poki}""", rez_dict=True)
     list_podr = F.deploy_dict_c(list_podr, 'Имя')
     if ima_table_jurnal_kplan not in CSQ.get_list_of_tables_c(db_kplan):
         add_jurnal_kplan(list_podr, res, ima_table_jurnal_kplan,spis_empl,DICT_PODRAZD,DICT_MNTS_PLAN,
@@ -1165,7 +1165,7 @@ def main(refresh_employee=True):
     if history:
         for month in months:
             check_empl(month.strftime('mtdz_%Y_%m_01'), history, calendar.month(month), today)
-    return
+
 
     spis_empl_live = CSQ.custom_request_c(put_db, """SELECT * FROM employee WHERE "Статус" = 'Работа';""")
 
@@ -1192,8 +1192,9 @@ def main(refresh_employee=True):
 
             calendar_dict = calendar.month(m)
 
-            dirty = check_jurnal_kplan(ima_table_jurnal_kplan, calendar_dict, spis_empl_live,DICT_PODRAZD,DICT_MNTS_PLAN,
-                               month_str, tabel_workforce)
+            dirty = check_jurnal_kplan(ima_table_jurnal_kplan, calendar_dict, spis_empl_live,
+                                       DICT_PODRAZD,DICT_MNTS_PLAN,
+                               month_str, tabel_workforce,organization.poki)
             if dirty:
                 fl_dirty = True
             check_eq(ima_table_eq, row_equip, calendar_dict)
@@ -1204,7 +1205,7 @@ def main(refresh_employee=True):
         print('Проверка производственного календаря завершено')
         if fl_dirty:
             print('Генерация агрегированной таблицы')
-            if not getattr(CMS, 'agregate_m_cld',False):
+            if getattr(CMS, 'agregate_m_cld',False):
                 CMS.agregate_m_cld()
             print('Генерация агрегированной таблицы завершена')
         else:

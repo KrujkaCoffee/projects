@@ -9,7 +9,7 @@ import copy
 import sys
 from datetime import datetime, timedelta #28.10.25
 from typing import Any, Callable
-
+import project_cust_38.Cust_dates as CDT
 if socket.gethostname() == 'SRV-MES':#"POW-ING22":
     now = datetime.now().strftime('%Y-%m')
     logging.basicConfig(filename=rf'C:\srv_mes\srv_mes\db_logs\Reiting_{now}.log', level=logging.INFO, force=True, encoding='utf-8')
@@ -47,6 +47,7 @@ import project_cust_38.api_erp_commands as APIERP
 import project_cust_38.Cust_Excel as CEX
 import project_cust_38.cust_pars_common_exel_b24 as GETPLIT
 from project_cust_38 import Cust_b24 as CB24
+from project_cust_38 import Cust_calendar as CCLD
 import user_calendar
 
 
@@ -77,6 +78,42 @@ logger.setLevel(logging.INFO)
 CQT.msgbox = logger.info
 
 console_handler = logging.StreamHandler()
+
+
+class CalendarErpForShedule(CCLD.CalendarErp):
+    def __init__(self,
+                 start: datetime = datetime(2021, 1, 1, 0, 0, 1),
+                 end: datetime = F.now('')):
+        super().__init__(start=start, end=end)
+        [setattr(_, 'vacation_employees', set()) for _ in self.dict_days.values()]
+
+    def count_work_vacation_days(self,empl_name:str)-> int:
+        res = 0
+        for day in self.dict_days.values():
+            if empl_name in day.vacation_employees:
+                if not day.is_holyday:
+                    res += 1
+        if res:
+            #print(f'Для {empl_name} {res} рабочих дней отпуска в рабочих днях')
+            pass
+        return res
+
+    def count_work_days(self,empl_name:str)-> int:
+        lst_types = [_ for _ in CCLD.ErpTypeDay_s.values() if _ not
+                                      in [CCLD.ErpTypeDay_s.non_working_day, CCLD.ErpTypeDay_s.holiday]]
+        res = 0
+        for day in self.dict_days.values():
+            if empl_name in day.vacation_employees:
+                continue
+            if day.type_day not in lst_types:
+                continue
+            res += 1
+        if res:
+            #print(f'Для {empl_name} {res} рабочих дней отпуска')
+            pass
+        return res
+
+
 
 class ErrorRequestHandler(logging.Handler):
     def __init__(self):
@@ -1880,6 +1917,176 @@ def delete_insert_vid_to_month(table_name: str, month: str, vid_rabot: str, depa
     return all(response)
 
 
+
+
+def get_time_from_vacation_schedule(month:str,place:dict,calendar_o:CalendarErpForShedule):
+    def get_actual_employee()->list[dict]:
+        text = f"""
+                    // 1. Последняя дата, когда у физлица был заполнен график
+ВЫБРАТЬ
+    КадроваяИсторияСотрудников.ФизическоеЛицо КАК ФизическоеЛицо,
+    МАКСИМУМ(КадроваяИсторияСотрудников.Период) КАК Период
+ПОМЕСТИТЬ ВТПоследняяДатаГрафика
+ИЗ
+    РегистрСведений.КадроваяИсторияСотрудников КАК КадроваяИсторияСотрудников
+ГДЕ
+    КадроваяИсторияСотрудников.Период <= {F.dateStrToStr(month_dt,
+                None,
+                "ДАТАВРЕМЯ(%Y, %m, %d, %H, %M, %S)")}
+    И КадроваяИсторияСотрудников.Организация = &Организация
+    И КадроваяИсторияСотрудников.ВидСобытия <> ЗНАЧЕНИЕ(Перечисление.ВидыКадровыхСобытий.Увольнение)
+    И КадроваяИсторияСотрудников.Регистратор.ГрафикРаботы <> ЗНАЧЕНИЕ(Справочник.ГрафикиРаботыСотрудников.ПустаяСсылка)
+СГРУППИРОВАТЬ ПО
+    КадроваяИсторияСотрудников.ФизическоеЛицо
+;
+
+// 2. Сам график на эту дату
+ВЫБРАТЬ
+    КадроваяИсторияСотрудников.ФизическоеЛицо КАК ФизическоеЛицо,
+    ВТПоследняяДатаГрафика.Период КАК ПериодГрафика,
+    МАКСИМУМ(КадроваяИсторияСотрудников.Регистратор.ГрафикРаботы) КАК ГрафикРаботы
+ПОМЕСТИТЬ ВТПоследнийГрафик
+ИЗ
+    РегистрСведений.КадроваяИсторияСотрудников КАК КадроваяИсторияСотрудников
+    ВНУТРЕННЕЕ СОЕДИНЕНИЕ ВТПоследняяДатаГрафика КАК ВТПоследняяДатаГрафика
+        ПО КадроваяИсторияСотрудников.ФизическоеЛицо = ВТПоследняяДатаГрафика.ФизическоеЛицо
+        И КадроваяИсторияСотрудников.Период = ВТПоследняяДатаГрафика.Период
+ГДЕ
+    КадроваяИсторияСотрудников.Организация = &Организация
+    И КадроваяИсторияСотрудников.ВидСобытия <> ЗНАЧЕНИЕ(Перечисление.ВидыКадровыхСобытий.Увольнение)
+    И КадроваяИсторияСотрудников.Регистратор.ГрафикРаботы <> ЗНАЧЕНИЕ(Справочник.ГрафикиРаботыСотрудников.ПустаяСсылка)
+СГРУППИРОВАТЬ ПО
+    КадроваяИсторияСотрудников.ФизическоеЛицо,
+    ВТПоследняяДатаГрафика.Период
+;
+
+// 3. Часы по каждому графику
+ВЫБРАТЬ
+    ДанныеОРабочихЧасах.Ссылка КАК ГрафикРаботы,
+    МАКСИМУМ(ДанныеОРабочихЧасах.НомерДняЦикла) КАК МаксНомерДняЦикла,
+    СУММА(ДанныеОРабочихЧасах.Часов) КАК СуммаЧасов,
+    ВЫБОР
+        КОГДА МАКСИМУМ(ДанныеОРабочихЧасах.НомерДняЦикла) = 0
+            ТОГДА 0
+        ИНАЧЕ ОКР(
+            СУММА(ДанныеОРабочихЧасах.Часов) / МАКСИМУМ(ДанныеОРабочихЧасах.НомерДняЦикла),
+            2)
+    КОНЕЦ КАК ЧасовВДень
+ПОМЕСТИТЬ ВТЧасыПоГрафикам
+ИЗ
+    Справочник.ГрафикиРаботыСотрудников.ДанныеОРабочихЧасах КАК ДанныеОРабочихЧасах
+СГРУППИРОВАТЬ ПО
+    ДанныеОРабочихЧасах.Ссылка
+;
+
+// 4. Основной запрос — срез последних + последний график + часы графика
+ВЫБРАТЬ
+    КадроваяИсторияСотрудниковСрезПоследних.Период КАК Период,
+    ПРЕДСТАВЛЕНИЕ(КадроваяИсторияСотрудниковСрезПоследних.ФизическоеЛицо) КАК ФизическоеЛицо,
+    ПРЕДСТАВЛЕНИЕ(КадроваяИсторияСотрудниковСрезПоследних.Организация) КАК Организация,
+    ПРЕДСТАВЛЕНИЕ(КадроваяИсторияСотрудниковСрезПоследних.Подразделение) КАК Подразделение,
+    ПРЕДСТАВЛЕНИЕ(КадроваяИсторияСотрудниковСрезПоследних.Должность) КАК Должность,
+    ПРЕДСТАВЛЕНИЕ(КадроваяИсторияСотрудниковСрезПоследних.ВидСобытия) КАК ВидСобытия,
+    КадроваяИсторияСотрудниковСрезПоследних.КоличествоСтавок КАК КоличествоСтавок,
+    ПРЕДСТАВЛЕНИЕ(ВТПоследнийГрафик.ГрафикРаботы) КАК ПоследнийГрафикРаботы,
+    ВТЧасыПоГрафикам.МаксНомерДняЦикла КАК МаксНомерДняЦикла,
+    ВТЧасыПоГрафикам.СуммаЧасов КАК СуммаЧасов,
+    ВТЧасыПоГрафикам.ЧасовВДень КАК ЧасовВДень
+ИЗ
+    РегистрСведений.КадроваяИсторияСотрудников.СрезПоследних({F.dateStrToStr(month_dt,
+                None,
+                "ДАТАВРЕМЯ(%Y, %m, %d, %H, %M, %S)")}, Организация = &Организация) КАК КадроваяИсторияСотрудниковСрезПоследних
+    ЛЕВОЕ СОЕДИНЕНИЕ ВТПоследнийГрафик КАК ВТПоследнийГрафик
+        ПО КадроваяИсторияСотрудниковСрезПоследних.ФизическоеЛицо = ВТПоследнийГрафик.ФизическоеЛицо
+    ЛЕВОЕ СОЕДИНЕНИЕ ВТЧасыПоГрафикам КАК ВТЧасыПоГрафикам
+        ПО ВТПоследнийГрафик.ГрафикРаботы = ВТЧасыПоГрафикам.ГрафикРаботы
+ГДЕ
+    КадроваяИсторияСотрудниковСрезПоследних.ВидСобытия <> ЗНАЧЕНИЕ(Перечисление.ВидыКадровыхСобытий.Увольнение)
+УПОРЯДОЧИТЬ ПО
+    Период
+            """
+        refs = APIERP.Refs_wet(text)
+        ref = APIERP.Ref_wet('Организация', 'Справочники.Организации', place['Организация_Key'])
+
+        refs.add_ref(ref)
+        key, result_req = APIERP.get_wet_request(text=text, refs=refs)
+        return result_req['data']
+
+    def get_vacation_schedule(month_dt:datetime)->list[dict]:
+        start_dt, end_dt = F.start_end_dates_c(month_dt,None,'m',None)
+        start_str = F.datetostr(start_dt, "ДАТАВРЕМЯ(%Y, %m, %d, %H, %M, %S)")
+        end_str = F.datetostr(end_dt, "ДАТАВРЕМЯ(%Y, %m, %d, %H, %M, %S)")
+        text = f"""
+                    ВЫБРАТЬ
+                ПРЕДСТАВЛЕНИЕ(ГрафикОтпусковСотрудники.ФизическоеЛицо) КАК ФизическоеЛицо,
+                ГрафикОтпусковСотрудники.ДатаНачала КАК ДатаНачала,
+                ГрафикОтпусковСотрудники.ДатаОкончания КАК ДатаОкончания
+            
+            ИЗ
+                Документ.ГрафикОтпусков.Сотрудники КАК ГрафикОтпусковСотрудники
+            ГДЕ
+                ГрафикОтпусковСотрудники.ДатаНачала <= {end_str}
+                И ГрафикОтпусковСотрудники.ДатаОкончания >= {start_str}
+                И ГрафикОтпусковСотрудники.Ссылка.Организация = &Организация
+            """
+        refs = APIERP.Refs_wet(text)
+        ref = APIERP.Ref_wet('Организация', 'Справочники.Организации', place['Организация_Key'])
+
+        refs.add_ref(ref)
+        key, result_req = APIERP.get_wet_request(text=text, refs=refs)
+        res = []
+        for it in result_req['data']:
+            res.append({'ФизическоеЛицо' :it['ФизическоеЛицо'],
+                        'ДатаНачала':CDT.CustDateTime(it['ДатаНачала']),
+                        'ДатаОкончания':CDT.CustDateTime(it['ДатаОкончания'])
+                        })
+        return res
+
+    month_dt = F.strtodate(month, '%Y-%m-%d')
+
+    calendar_o_month:CalendarErpForShedule = CalendarErpForShedule.truncate_calendar(calendar_o, month_dt.year, month_dt.month)
+
+    work_types = get_work_types_by_poki(place['poki'])
+
+    employees = get_actual_employee()
+    vacations = get_vacation_schedule(month_dt)
+    for row in vacations:
+        for dt, day_o in calendar_o_month.items():
+            if dt >= row['ДатаНачала'] and dt <= row['ДатаОкончания']:
+                day_o.vacation_employees.add(row['ФизическоеЛицо'])
+
+    debug_table = []
+
+    acc = {}
+    is_null = set()
+    for it in employees:
+        dolgn = it['Должность']
+        department = it['Подразделение']
+        employee = it['ФизическоеЛицо']
+        work_type = work_types.get(dolgn)
+        if work_type is None:
+            is_null.add(dolgn)
+            continue
+
+        if department not in acc:
+            acc[department] = dict()
+        if work_type not in acc[department]:
+            acc[department][work_type] = 0
+        employee_work_days = (calendar_o_month.count_work_days(employee)
+                              * it['ЧасовВДень']/8)
+
+        acc[department][work_type] += employee_work_days
+        #if work_type == 'Гибка металла':
+        #    print(f'new|{employee}|{employee_work_days*8}')
+        debug_table.append({'ФизическоеЛицо': employee,
+                            'Должность': dolgn, 'Подразделение': department,
+                            'Смен':employee_work_days})
+        for dep, data_wt in acc.items():
+            for wt, time in data_wt.items():
+                acc[dep][wt] = round(time, 3)
+    return acc
+    ['|'.join([str(it) for it in _]) for _ in F.list_of_dicts_to_list_of_lists(debug_table)]
+
 @APIERP.ping_http_services_decorator
 def reduce_working_types_time_by_department(
         org_ref_key: str,
@@ -2095,6 +2302,8 @@ def reduce_working_types_time_by_department(
         for key, val in i.items():
             if key.startswith('Часов'):
                 acc[department][work_type] += val / 8
+                #if work_type == 'Гибка металла':
+                #    print(f'old|{i["ФизическоеЛицо"]}|{val}')
     return acc
 
 def write_times_result_into_table(
@@ -2125,7 +2334,25 @@ def write_times_result_into_table(
     print("=" * 36)
 
 
-def recalc_month_plan_fact(tabel_type: str, table_name: str, month: str):
+def recalc_month_plan_from_vacation_schedule( month: str,calendar_o:CalendarErpForShedule,
+                                              write_db:bool):
+    tabel_type="Плановый табель"
+    table_name="plan_tabel_workforce"
+    result_by_places = {}
+    for place in get_places():
+        org_name = place['Имя']
+        org_poki = place['poki']
+        reduced_time = get_time_from_vacation_schedule(month,place,calendar_o)
+
+
+        result_by_places[place['Имя']] = reduced_time
+        if write_db:
+            write_times_result_into_table(reduced_time=reduced_time, tabel_type=tabel_type, table_name=table_name,
+                                     month=month, org_name=org_name,
+                                     org_poki=org_poki)
+    return result_by_places
+
+def recalc_month_plan_fact(tabel_type: str, table_name: str, month: str,write_db:bool):
     result_by_places = {}
     for place in get_places():
         org_name = place['Имя']
@@ -2138,11 +2365,12 @@ def recalc_month_plan_fact(tabel_type: str, table_name: str, month: str):
             tabel_type=tabel_type
         )
         result_by_places[place['Имя']] = reduced_time
-        write_times_result_into_table(reduced_time=reduced_time, tabel_type=tabel_type, table_name=table_name, month=month, org_name=org_name,
+        if write_db:
+            write_times_result_into_table(reduced_time=reduced_time, tabel_type=tabel_type, table_name=table_name, month=month, org_name=org_name,
                                       org_poki=org_poki)
     return result_by_places
 
-def generate_plan_months():
+def generate_plan_months()->list[str]:
     now = datetime.now()
     start = 0
     result = []
@@ -2163,15 +2391,64 @@ def generate_fact_months():
             result.append(new_date.strftime('%Y-%m-%d'))
     return result
 
-def check_plan_fact_workforce_tables():
+def check_plan_fact_workforce_tables(write_db:bool = True):
+    def diff_branch_values(a: dict, b: dict, tol: float = 1e-9) -> dict:
+        """
+        Сравнивает две вложенные структуры вида:
+            {верхний_ключ: {ветка: {подветка: число}}}
+        Возвращает структуру той же формы, где значения — это разность (a - b),
+        но только ненулевые: положительные или отрицательные. Нули отбрасываются.
+
+        Если ветка/подветка/верхний ключ есть только в одной из структур,
+        отсутствующая часть считается равной 0, поэтому разность = значение
+        из присутствующей (с соответствующим знаком: a - b).
+        """
+        result = {}
+        all_top = set(a) | set(b)
+
+        for top in all_top:
+            branches_a = a.get(top, {}) or {}
+            branches_b = b.get(top, {}) or {}
+
+            top_result = {}
+            all_branches = set(branches_a) | set(branches_b)
+
+            for branch in all_branches:
+                sub_a = branches_a.get(branch, {}) or {}
+                sub_b = branches_b.get(branch, {}) or {}
+
+                sub_result = {}
+                all_keys = set(sub_a) | set(sub_b)
+                for key in all_keys:
+                    va = sub_a.get(key, 0) or 0
+                    vb = sub_b.get(key, 0) or 0
+                    delta = va - vb
+                    if abs(delta) > tol:  # отбрасываем нули
+                        sub_result[key] = delta
+
+                if sub_result:  # пустые ветки не включаем
+                    top_result[branch] = sub_result
+
+            if top_result:  # пустые верхние ключи не включаем
+                result[top] = top_result
+
+        return result
     print('=' * 26)
     print()
-    print('Обновление норочасов план/факт по таблицам plan_tabel_workforce, fact_tabel_workforce')
+    print('Обновление нормо-часов план/факт по таблицам plan_tabel_workforce, fact_tabel_workforce')
+    lst_of_months = generate_plan_months()
+    end_month = F.start_end_dates_c(lst_of_months[-1],"%Y-%m-%d",'m',None)[1]
+    calendar_o = CalendarErpForShedule(start=F.now(''), end=end_month)
     try:
-        for month in generate_plan_months():
-            recalc_month_plan_fact(tabel_type="Плановый табель", table_name="plan_tabel_workforce", month=month)
+        for month in lst_of_months:
+            #old_dict = recalc_month_plan_fact(tabel_type="Плановый табель", table_name="plan_tabel_workforce", month=month)
+            new_dict = recalc_month_plan_from_vacation_schedule(month,calendar_o,write_db)
+            #diff_branch_values(old_dict, new_dict)
+
         for month in generate_fact_months():
-            recalc_month_plan_fact(tabel_type="Фактическая явка", table_name="fact_tabel_workforce", month=month)
+            pass
+            recalc_month_plan_fact(tabel_type="Фактическая явка", table_name="fact_tabel_workforce",
+                                   month=month,write_db=write_db)
     except Exception as e:
         print(f"[check_plan_fact_workforce_tables] Ошибка: {e}")
     print()
@@ -2588,6 +2865,84 @@ except Exception as e:
     sys.exit(1)
 
 
+def recalc_power_for_tv():
+    itog, metka, dict_masters = CMS.calc_productivity_c(F.now(), CFG_prj.db_users, CFG_prj.db_naryad, CFG_prj.db_act,
+                                                        CFG_prj.db_kplan, DICT_EMPLOEE,
+                                                        DICT_PRICE_BRAK, CALC_BASE_ONLY_PREM=True,
+                                                        podrazdelenie='Сборочный цех Производства',
+                                                        organization='Пауэрз')
+
+    if itog == '':
+        print(f'Ошибка {metka}')
+        return
+    [_.pop('Сет_нарядов', None) for _ in itog]
+    itog_wo_set_nar = itog
+    F.write_json_c(itog_wo_set_nar, r"Z:\Data\Virabotka_sbdn.json", False)
+
+    # arr_msg = F.open_file_c(r"Z:\ProdSoft\Data\Создание\Data\Msg_tel.txt",utf8=True)
+    list_masters_brak = [[dict_masters[_]['Подразделение'], _, str(round(dict_masters[_]['Вычет']))] for _ in
+                         dict_masters.keys()]
+    list_masters_brak.insert(0, ['Подразделение', 'ФИО', 'Вычет, %'])
+    F.write_json_c(list_masters_brak, r"Z:\Data\msg_sbdn.json", False)
+
+    arr_msg = F.list_txt_table_c(list_masters_brak)
+
+    def gen_ans_save_xml(arr_msg, itog_wo_set_nar):
+        XML_mssg = []
+        XML_mssg.append('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
+        XML_mssg.append('<Root xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">')
+        for i in arr_msg:
+            XML_mssg.append('        <msg>' + i + "</msg>")
+        XML_mssg.append('</Root>')
+        F.write_file_c(r"Z:\Data\msg_sbdn.xml", XML_mssg, '', False, True)
+        F.write_file_c(r"O:\Журналы и графики\Ведомости для передачи\msg_sbdn.xml", XML_mssg, '', False, True)
+        try:
+            F.write_file_c(r"C:\DB_srv\msg_sbdn.xml", XML_mssg, '', False, True)
+        except:
+            print(fr'Ошибка выгрузки C:\DB_srv\msg_sbdn.xml')
+            pass
+
+        metka = 'формировка таблицы'
+        XML = []
+        XML.append('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
+        XML.append('<Root xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">')
+        XML.append("<date>" + F.now("%d.%m.%Y %H:%M:%S") + "</date>")
+        spis_isp_kol = ['fio', 'dol', 'prc', 'e_prc']
+        for i in range(len(itog_wo_set_nar)):
+            XML.append('    <Emploe>')
+            if itog_wo_set_nar[i]["Итог"] < 300:
+                XML.append('        <' + spis_isp_kol[
+                    0] + '>' + f'{str(itog_wo_set_nar[i]["ФИО"])}            (Итог {str(itog_wo_set_nar[i]["Итог"])}%)</{spis_isp_kol[0]}>')
+                XML.append(
+                    '        <' + spis_isp_kol[1] + '>' + str(itog_wo_set_nar[i]["Должность"]) + "</" +
+                    spis_isp_kol[
+                        1] + ">")
+                XML.append(
+                    '        <' + spis_isp_kol[2] + '>' + str(itog_wo_set_nar[i]["кг."]) + "</" + spis_isp_kol[
+                        2] + ">")
+                XML.append(
+                    '        <' + spis_isp_kol[3] + '>' + str(
+                        round(F.valm(itog_wo_set_nar[i]['Брак']), 1)) + "</" +
+                    spis_isp_kol[3] + ">")
+            XML.append('    </Emploe>')
+        XML.append('</Root>')
+        F.write_file_c(r"Z:\Data\Virabotka_sbdn.xml", XML, '', False, True)
+        # F.write_file_c(r"Z:\Data\Virabotka_sbdn.txt",itog_wo_set_nar,'|')
+        F.write_file_c(r"O:\Журналы и графики\Ведомости для передачи\Virabotka_sbdn.xml", XML, '', False, True)
+        try:
+            F.write_file_c(r"C:\DB_srv\Virabotka_sbdn.xml", XML, '', False, True)
+        except:
+            print(fr'Ошибка выгрузки C:\DB_srv\Virabotka_sbdn.xml')
+            pass
+
+    gen_ans_save_xml(arr_msg, itog_wo_set_nar)
+
+    # F.write_file_c(r"O:\Журналы и графики\Ведомости для передачи\Virabotka_sbdn.txt",itog_wo_set_nar,'|')
+
+    # CMS.list_calc_tehnologs(F.bdcfg('Naryad'),F.bdcfg('BD_users'),F.bdcfg('db_resxml'),BD_dse) #Отключено жо момента как нач ТО доработает методу управления выработкой( обрабатывается в модуле ТК )
+
+
+
 # def sync_required_kd_date():
 #     rows = CSQ.custom_request_c(db_kplan, """
 #         SELECT p."Пномер", s."Имя", p."Фдата_получения_КД", k."Пдата_треб_КД",
@@ -2648,7 +3003,7 @@ def gen_save_send(CHAT_ID, NAME_MAINTAIN,fnc_generate:Callable[[],list[str]|None
             base_msg.extend(msg_details)
             msg = '\n'.join(base_msg)
     except Exception as e:
-        msg = f'{EMO_ERROR} Ошибка обновления {NAME_MAINTAIN} на {F.now("%d.%m.%Y")}'
+        msg = f'{EMO_ERROR} Ошибка обновления {NAME_MAINTAIN} на {F.now("%d.%m.%Y")}\n{e}'
         logger.error(msg, exc_info=e)
     finally:
         if msg is not None:
@@ -2666,7 +3021,18 @@ def update_secrets(debug: bool = False):
         if USRCNF.Config.user_config.User.login == 'a.belyakov':
             PUT_KT = "C://Users//a.belyakov//Work folders//Desktop//временная"
     NAME_MAINTAIN = '' # что за обработка
+    # ================== Журнал доступа ====================
+    NAME_MAINTAIN = 'Журнал доступа КТ 1С'
 
+    def fnc_gen_access_log():
+        tbl_data, dict_headers = reports.generate_access_log_secrets()
+        book_name = "1С_Журнал_доступа"
+        sheet_name = "Доступы"
+        book_info = reports.save_data_to_book(tbl_data, PUT_KT, book_name, sheet_name,
+                                              dict_headers)
+        return [book_info]
+
+    gen_save_send(CHAT_ID, NAME_MAINTAIN, fnc_gen_access_log)
     # ================== Реестр документов Докс====================
     NAME_MAINTAIN = 'Реестр документов КТ Докс'
 
@@ -2681,6 +3047,8 @@ def update_secrets(debug: bool = False):
         return info_save_rows
 
     gen_save_send(CHAT_ID, NAME_MAINTAIN, fnc_gen_register_docs)
+
+
     # ================== Реестр документов ====================
     NAME_MAINTAIN = 'Реестр документов КТ 1С'
 
@@ -2695,18 +3063,6 @@ def update_secrets(debug: bool = False):
         return info_save_rows
 
     gen_save_send(CHAT_ID, NAME_MAINTAIN, fnc_gen_register)
-    # ================== Журнал доступа ====================
-    NAME_MAINTAIN = 'Журнал доступа КТ 1С'
-    def fnc_gen_access_log():
-        tbl_data, dict_headers = reports.generate_access_log_secrets()
-        book_name = "1С_Журнал_доступа"
-        sheet_name = "Доступы"
-        book_info = reports.save_data_to_book(tbl_data, PUT_KT, book_name, sheet_name,
-                                              dict_headers)
-        return [book_info]
-
-    gen_save_send(CHAT_ID, NAME_MAINTAIN,fnc_gen_access_log)
-
 def update_secrets_b24():
     def fnc_gen_register():
         from b24_kt_month import export_month
@@ -2877,7 +3233,7 @@ while True:
     try:
         finish_day_o.processing(current_hour) #Приостановка групповых и одиночных нарядов
 
-        if t24h_1C_kt.is_due() and current_hour >= 23:
+        if t24h_1C_kt.is_due() and (current_hour >= 23 or current_hour <= 3):
             t24h_1C_kt.consume()
             # ============== Обновление данных по КТ ==============
             print(f'{F.now()} Start update KT 1C, Docs')
@@ -2892,81 +3248,11 @@ while True:
             update_secrets_b24()
 
         if t10m.is_due_and_consume():
-            def calc_productivity():
-                # export_data_for_excel_plan()
+            print(f'#==={F.now()}====#')
+            print(f'Расчет производительности')
+            metka = 'подготовка расчета производительности '
+            recalc_power_for_tv()
 
-                # VIR.conversion_file_from_zp_into_picle_c('O:\Производство Powerz\Отдел управления\табель УРВ' + F.sep() + 'employeeFOT.txt',
-                #                               F.scfg('BDact') + F.sep() + 'tmp_empl_fant.pickle')
-
-                metka = 'подготовка расчета производительности '
-                itog, metka, dict_masters = CMS.calc_productivity_c(data, db_users, db_naryad, db_act, db_kplan, DICT_EMPLOEE,
-                                                                    DICT_PRICE_BRAK, CALC_BASE_ONLY_PREM=True,
-                                                                    podrazdelenie='Сборочный цех Производства',
-                                                                    organization='Пауэрз')
-
-                if itog == '':
-                    print(f'Ошибка {metka}')
-                    return
-                [_.pop('Сет_нарядов', None) for _ in itog]
-                itog_wo_set_nar = itog
-                F.write_json_c(itog_wo_set_nar, r"Z:\Data\Virabotka_sbdn.json", False)
-
-                # arr_msg = F.open_file_c(r"Z:\ProdSoft\Data\Создание\Data\Msg_tel.txt",utf8=True)
-                list_masters_brak = [[dict_masters[_]['Подразделение'], _, str(round(dict_masters[_]['Вычет']))] for _ in
-                                     dict_masters.keys()]
-                list_masters_brak.insert(0, ['Подразделение', 'ФИО', 'Вычет, %'])
-                F.write_json_c(list_masters_brak, r"Z:\Data\msg_sbdn.json", False)
-                arr_msg = F.list_txt_table_c(list_masters_brak)
-
-                XML_mssg = []
-                XML_mssg.append('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
-                XML_mssg.append('<Root xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">')
-                for i in arr_msg:
-                    XML_mssg.append('        <msg>' + i + "</msg>")
-                XML_mssg.append('</Root>')
-                F.write_file_c(r"Z:\Data\msg_sbdn.xml", XML_mssg, '', False, True)
-                F.write_file_c(r"O:\Журналы и графики\Ведомости для передачи\msg_sbdn.xml", XML_mssg, '', False, True)
-                try:
-                    F.write_file_c(r"C:\DB_srv\msg_sbdn.xml", XML_mssg, '', False, True)
-                except:
-                    print(fr'Ошибка выгрузки C:\DB_srv\msg_sbdn.xml')
-                    pass
-
-                metka = 'формировка таблицы'
-                XML = []
-                XML.append('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
-                XML.append('<Root xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">')
-                XML.append("<date>" + F.now("%d.%m.%Y %H:%M:%S") + "</date>")
-                spis_isp_kol = ['fio', 'dol', 'prc', 'e_prc']
-                for i in range(len(itog_wo_set_nar)):
-                    XML.append('    <Emploe>')
-                    if itog_wo_set_nar[i]["Итог"] < 300:
-                        XML.append('        <' + spis_isp_kol[
-                            0] + '>' + f'{str(itog_wo_set_nar[i]["ФИО"])}            (Итог {str(itog_wo_set_nar[i]["Итог"])}%)</{spis_isp_kol[0]}>')
-                        XML.append(
-                            '        <' + spis_isp_kol[1] + '>' + str(itog_wo_set_nar[i]["Должность"]) + "</" + spis_isp_kol[
-                                1] + ">")
-                        XML.append(
-                            '        <' + spis_isp_kol[2] + '>' + str(itog_wo_set_nar[i]["кг."]) + "</" + spis_isp_kol[2] + ">")
-                        XML.append(
-                            '        <' + spis_isp_kol[3] + '>' + str(round(F.valm(itog_wo_set_nar[i]['Брак']), 1)) + "</" +
-                            spis_isp_kol[3] + ">")
-                    XML.append('    </Emploe>')
-                XML.append('</Root>')
-                F.write_file_c(r"Z:\Data\Virabotka_sbdn.xml", XML, '', False, True)
-                # F.write_file_c(r"Z:\Data\Virabotka_sbdn.txt",itog_wo_set_nar,'|')
-                F.write_file_c(r"O:\Журналы и графики\Ведомости для передачи\Virabotka_sbdn.xml", XML, '', False, True)
-                try:
-                    F.write_file_c(r"C:\DB_srv\Virabotka_sbdn.xml", XML, '', False, True)
-                except:
-                    print(fr'Ошибка выгрузки C:\DB_srv\Virabotka_sbdn.xml')
-                    pass
-                # F.write_file_c(r"O:\Журналы и графики\Ведомости для передачи\Virabotka_sbdn.txt",itog_wo_set_nar,'|')
-
-                # CMS.list_calc_tehnologs(F.bdcfg('Naryad'),F.bdcfg('BD_users'),F.bdcfg('db_resxml'),BD_dse) #Отключено жо момента как нач ТО доработает методу управления выработкой( обрабатывается в модуле ТК )
-
-            with decorated_log('Расчет производительности'):
-                calc_productivity()
         if t30m.is_due_and_consume():
             # обновление статусов КПЛ ТЧ
             # check_and_calc_plan_kpl()
@@ -3023,7 +3309,6 @@ while True:
             except Exception as e:
                 logger.error(f'Неудачная попытка обновления Факт нарядов для плана', exc_info=e)
 
-
         if t24h.is_due() and current_hour >= 0 and current_hour <= 6: #01.09.25
             t24h.consume()
             try:
@@ -3064,10 +3349,18 @@ while True:
                 pass
             except:
                 print(f'Не удачная попытка обновления месячного отчета')
-            check_plan_fact_workforce_tables() #23.09.25
 
+            try:
+                check_plan_fact_workforce_tables() #23.09.25
+            except:
+                print(f'Не удачная попытка обновления плановых и фактических мощностей')
+
+            try:
+                plan_it_form_b24() #23.09.25
+            except:
+                print(f'Не удачная попытка обновления плана ИТ из Б24')
             ## скачивание плана ИТ Б24
-            plan_it_form_b24()
+
             try: #28.10.25
                 """Чистка кэша БД"""
                 DbCacheCleaner.clean()

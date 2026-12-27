@@ -7558,7 +7558,7 @@ class Jurnal_nar():
 class Month_plan():
     def __init__(self, month, db_kplan):
         self.db_kplan = db_kplan
-        rez = CSQ.custom_request_c(db_kplan, f"""SELECT file_poz_plan FROM mnts_plan WHERE Дата ="{month}";""",
+        rez = CSQ.custom_request_c(db_kplan, f"""SELECT file_poz_plan FROM mnts_plan WHERE Дата ="{month}" and poki = {CFG.Config.place.poki};""",
                                    rez_dict=True)
         self.month = month
         self.data = None
@@ -16700,6 +16700,15 @@ class CalendarMngr():
         if work_days:
             return  [_ for _ in days if not _.is_holyday]
         return days
+
+    def get_month_template(self,date:datetime.datetime)->dict[dict]:
+        rezult = dict()
+        start = date.replace(day=1)
+        end = F.add_months(start,1)
+        for date_key,dict_day_o in  self._dict_cldr.items():
+            if date_key >= start and date_key < end:
+                rezult[date_key] = {'_dict_day_o':dict_day_o}
+        return rezult
 
 
 

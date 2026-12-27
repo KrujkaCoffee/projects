@@ -1306,12 +1306,18 @@ def write_sheet_to_book(
         wb.active.title = "__tmp__"
 
     # --- Получить / создать / очистить лист ---
-    if sheet_name in wb.sheetnames:
-        ws = wb[sheet_name]
+    target = sheet_name[:31]
+    existing = [s for s in wb.sheetnames if s.lower() == target.lower()]
+
+    if existing:
+        ws = wb[existing[0]]
+        if len(existing) > 1:
+            print(f"Несколько листов различаются только регистром: {existing}")
         if ws.max_row > 0:
             ws.delete_rows(1, ws.max_row)
     else:
-        ws = wb.create_sheet(title=sheet_name[:31])
+        ws = wb.create_sheet(title=target)
+
 
     write_report_sheet(ws, headers, report_rows, report_widths)
 
@@ -1325,7 +1331,13 @@ def write_sheet_to_book(
 
     # --- Сохранить ---
     os.makedirs(os.path.dirname(file_path) or ".", exist_ok=True)
-    wb.save(file_path)
+    try:
+        wb.save(file_path)
+    except PermissionError as e:
+        print( f"Не удалось сохранить файл: {file_path} файл занят другим процессом")
+        raise PermissionError(
+            f"Не удалось сохранить файл: {file_path} файл занят другим процессом"
+        ) from e
     return file_path
 
 

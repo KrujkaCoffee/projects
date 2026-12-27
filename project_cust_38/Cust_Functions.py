@@ -513,9 +513,20 @@ class Registry(Generic[T]):
 
     @classmethod
     def items(cls) -> Iterable[T]:
+        for name, value in vars(cls).items():
+            if isinstance(value, cls._value_type):
+                yield name, value
+
+    @classmethod
+    def values(cls) -> Iterable[T]:
         for value in vars(cls).values():
             if isinstance(value, cls._value_type):
                 yield value
+    @classmethod
+    def keys(cls) -> Iterable[T]:
+        for key, value in vars(cls).items():
+            if isinstance(value, cls._value_type):
+                yield key
 
 class _Meta(type):
     """Метакласс — ловит обращения к атрибутам класса."""
