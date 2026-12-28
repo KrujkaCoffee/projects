@@ -22,8 +22,6 @@ MIN_EXCESS_PERCENT = 4.0
 SEND_TIMEOUT = (5, 20)
 LOGGER = logging.getLogger(__name__)
 
-ERP_MIN_WAGE_UNITS = {'минзаработнплат', 'минимальнаязаработнаяплата'}
-
 OPCODES = set('''PROTO FRAME EMPTY_LIST EMPTY_DICT EMPTY_TUPLE MEMOIZE MARK NONE
     NEWTRUE NEWFALSE BININT BININT1 BININT2 LONG1 LONG4 BINFLOAT SHORT_BINUNICODE
     BINUNICODE BINUNICODE8 SHORT_BINBYTES BINBYTES BINBYTES8 BINGET LONG_BINGET
@@ -345,11 +343,6 @@ def __erp_minutes(value, unit, *, legacy_minutes=False):
     if key in {'ч', 'час', 'часы', 'часов', 'нч', 'нормоч', 'нормочас', 'нормочасы', 'нормочасов',
                'челч', 'челчас', 'человекочас', 'человекочасы', 'человекочасов'}:
         return __number(value) * 60
-    if key in ERP_MIN_WAGE_UNITS:
-        if legacy_minutes:
-            return __number(value)
-        raise ValueError(f'Единица 1С {unit!r} (ОКЕИ 560). Для проверенной РС укажи её код '
-                         'в Constants.OUTPLAN_ALERT_MINUTE_UNIT_SPECIFICATIONS.')
     raise ValueError(f'Неизвестная единица трудозатрат 1С {unit!r}')
 
 
@@ -511,8 +504,6 @@ def __allocate_erp_row(row, scale, by_stage, by_work, budget, entry, *, legacy_m
         entry.update(status='excluded', reason='Нулевой норматив в РС 1С')
         return
     minutes = __erp_minutes(row['Количество'], row['Единица'], legacy_minutes=legacy_minutes) * scale
-    if legacy_minutes and __erp_unit_key(row['Единица']) in ERP_MIN_WAGE_UNITS:
-        entry['unit_conversion'] = 'ОКЕИ 560 прочитана как минуты МЕС по настройке РС, множитель 1'
     label = str(row['Этап'] or '').strip()
     fields = by_stage.get(label.casefold(), set())
     work_fields = by_work.get(__erp_ref(row['ВидРаботRef']), set())

@@ -1716,7 +1716,11 @@ where naryad."Пномер" = {pnom};"""
 
     @CQT.onerror
     def tbl_prosmotr_nar_jurnal_cellChanged(self, row, column, *args):
+        if column != CQT.num_col_by_name_c(self.ui.tbl_prosmotr_nar_jurnal, 'Примечание'):
+            return
         row = CQT.get_dict_line_form_tbl(self.ui.tbl_prosmotr_nar_jurnal, row)
+        if str(row.get('Пномер', '')) in ('', '99999999', '999999999'):
+            return
         CSQ.custom_request_c(self.db_naryd,
                              f"""UPDATE jurnal SET "Примечание" = ? WHERE "Пномер" = {int(row['Пномер'])};""",
                              list_of_lists_c=[[row['Примечание']]])
@@ -1764,6 +1768,7 @@ where naryad."Пномер" = {pnom};"""
         tblp.setProperty('nom_nar', nom_nar) # 30.04.2026
         CQT.fill_wtabl(rez, tblj, styleSheet=CQT.MES_CSS,set_editeble_col_nomera={'Примечание'},auto_type=False
                        )
+        EditJournalManager.set_state(tblj, None)
         CMS.fill_filtr_c(self, self.ui.tbl_prosmotr_nar_jurnal_filtr, self.ui.tbl_prosmotr_nar_jurnal)
         CMS.apply_filtr_c(self, self.ui.tbl_prosmotr_nar_jurnal_filtr, self.ui.tbl_prosmotr_nar_jurnal)
 
@@ -2212,6 +2217,7 @@ where naryad."Пномер" = {pnom};"""
 
     @CQT.onerror
     def primen_imena(self, *args):
+        import uuid
         def is_osnovnoy(self, fio):
             if fio not in self.DICT_EMPLOEE_FULL_WITH_DEL:
                 return False
@@ -2224,6 +2230,10 @@ where naryad."Пномер" = {pnom};"""
         def check_reg_nar(nom_nar:int,data_nar:dict)->tuple[list[dict],dict]:
             self:mywindow = DTCLS.app_self
             _errs = []
+
+            if data_nar['ФИО'] not in (None, '') or data_nar['ФИО2'] not in (None, ''):
+                _errs.append({'Ошибка': f"Наряд №{nom_nar} уже распределён: {data_nar['ФИО'] or ''} {data_nar['ФИО2'] or ''}. Обновите список."})
+                return _errs
 
             if nom_nar == '':
                 _errs.append({'Ошибка': f'по наряду {nom_nar} Не выбран наряд'})
@@ -2313,36 +2323,41 @@ where naryad."Пномер" = {pnom};"""
             if fio and fio2:
                 norma_per_ispoln = norma/2
 
-            if self.ui.te_comment.toPlainText() != data_nar['Примечание']:
-                CSQ.custom_request_c(self.db_naryd, f"""UPDATE naryad SET "Примечание" = ?  WHERE "Пномер" = ?""",
-                                     list_of_lists_c=[self.ui.te_comment.toPlainText(), nom_nar])
-                CQT.set_val_tbl_by_name(self.ui.tbl_vibor_nar_rasp, self.ui.tbl_vibor_nar_rasp.currentRow(), 'Примечание',
-                                        self.ui.te_comment.toPlainText())
 
             is_outsource = self.ui.chk_outsource_nar.isChecked()
             if self.ui.chk_obosobl_rasc.checkState() == 2:
                 params = [F.now(), self.glob_ima, fio, fio2, norma_per_ispoln, fio_for_otk, str_fio_otk_from_master, 1, 0.0001, is_outsource,
-                          nom_nar]
+                          self.ui.te_comment.toPlainText(), nom_nar]
                 custom_request_c = f'''  UPDATE naryad SET "Распред_дата" = ?, "Распред_ФИО" = ?, "ФИО" = ?, "ФИО2" = ?, "Твремя" = ?, "ФИО_для_ОТК" = ?, 
                             "ФИО_для_ОТК_от_мастера" = ?, "Обособленная_расценка" = ?, "Коэфф_сложности" = ? , "Аутсорсинг" = ?
-                              WHERE "Пномер" = ?'''
+                              , "Примечание" = ? WHERE "Пномер" = ?
+                              AND COALESCE("ФИО", '') = '' AND COALESCE("ФИО2", '') = '' RETURNING "Пномер"'''
             else:
                 params = [F.now(), self.glob_ima, fio, fio2, norma_per_ispoln, fio_for_otk, str_fio_otk_from_master, is_outsource,
-                          nom_nar]
+                          self.ui.te_comment.toPlainText(), nom_nar]
                 custom_request_c = f'''  UPDATE naryad SET "Распред_дата" = ?, "Распред_ФИО" = ?, "ФИО" = ?, "ФИО2" = ?, "Твремя" = ?, "ФИО_для_ОТК" = ?, 
                  "ФИО_для_ОТК_от_мастера" = ?,  "Аутсорсинг" = ?
-                  WHERE "Пномер" = ?'''
+                  , "Примечание" = ? WHERE "Пномер" = ?
+                  AND COALESCE("ФИО", '') = '' AND COALESCE("ФИО2", '') = '' RETURNING "Пномер"'''
             rez = True
-            rez = CSQ.custom_request_c(self.db_naryd, custom_request_c, list_of_lists_c=params)
-            if not rez:
-                CQT.msgbox(f'Ошибка занесения наряда №{nom_nar} ', time_life=3)
-                return
+            rez = CSQ.custom_request_c(self.db_naryd, custom_request_c, list_of_lists_c=params,
+                                       rez_dict=True, hat_c=False)
+            if rez == []:
+                CQT.msgbox(f'Наряд №{nom_nar} уже распределён или изменился. Обновите список.')
+                return False
+            if not isinstance(rez, list) or len(rez) != 1 or rez[0].get('Пномер') != nom_nar:
+                CQT.msgbox(f'Не удалось подтвердить распределение наряда №{nom_nar}. Обновите список.')
+                return False
+            if self.ui.te_comment.toPlainText() != data_nar['Примечание']:
+                CQT.set_val_tbl_by_name(self.ui.tbl_vibor_nar_rasp, self.ui.tbl_vibor_nar_rasp.currentRow(), 'Примечание',
+                                        self.ui.te_comment.toPlainText())
 
             nar = CMS.Naryads(nom_nar)
             nar.recalc_astronom_time(self.DICT_OPER_NAME)
             # =============ДОБАВЛЕНИЕ Внеплановых этапов======================
             self.add_vnepl_nars(nar.Пномер, nar.ФИО, nar.ФИО2)
             # ===============================================================
+            return True
 
 
         dict_reg_nars = dict()
@@ -2355,10 +2370,14 @@ where naryad."Пномер" = {pnom};"""
             nom_nar = DTCLS.vibr_nar
             dict_reg_nars[nom_nar] = ''
 
-        dict_data_nars =F.deploy_dict_c( CSQ.custom_request_c(
+        request_id = uuid.uuid4().hex
+        list_data_nars = CSQ.custom_request_c(
             self.db_naryd,
             f"""SELECT 
-                naryad."Пномер", 
+                naryad."Пномер",
+                naryad."ФИО",
+                naryad."ФИО2",
+                ? AS "_проверка_распределения",
                 знпр."№ERP", 
                 знпр."№проекта", 
                 mk."Пномер" as "Номер МК", 
@@ -2372,7 +2391,16 @@ where naryad."Пномер" = {pnom};"""
             join пл_оуп ON пл_оуп."НомПл" = mk."НомКплан"
             JOIN знпр ON пл_оуп."Пномер_ЗП" = знпр."s_num"
             where naryad."Пномер" in ({CSQ.prepare_list_to_tuple(list(dict_reg_nars.keys()))})""",
-                                                              rez_dict=True,attach_dbs=(self.db_kplan)), 'Пномер')
+                                                              rez_dict=True, hat_c=False, attach_dbs=(self.db_kplan),
+                                                              list_of_lists_c=[[request_id]], lazy_method_hours=0)
+        if not isinstance(list_data_nars, list) or any(
+                not isinstance(item, dict) or item.get('_проверка_распределения') != request_id for item in list_data_nars):
+            CQT.msgbox('Не удалось получить актуальные данные распределения. Обновите список.')
+            return
+        dict_data_nars = F.deploy_dict_c(list_data_nars, 'Пномер')
+        if set(dict_data_nars) != set(dict_reg_nars):
+            CQT.msgbox('Выбранные наряды изменились или недоступны. Обновите список.')
+            return
 
         list_errs = []
         for nom_nar in dict_reg_nars.keys():
@@ -2386,7 +2414,8 @@ where naryad."Пномер" = {pnom};"""
 
         for nom_nar in dict_reg_nars.keys():
             dict_data_nar = dict_data_nars[nom_nar]
-            reg_nar(nom_nar,dict_data_nar)
+            if not reg_nar(nom_nar,dict_data_nar):
+                return
 
 
         self.ui.lbl_vibr_nar.clear()
@@ -4953,10 +4982,21 @@ WHERE plan.poki = {self.place.poki}
     def load_jurnal_by_user(self, nom_nar, fio):
         # list_zap = CSQ.custom_request_c(self.db_naryd, f"""SELECT *
         #                         FROM jurnal WHERE Номер_наряда = {nom_nar} AND ФИО = '{fio}';""", rez_dict=True)
-        list_zap = [_ for _ in CQT.list_from_wtabl_c(self.ui.tbl_prosmotr_nar_jurnal, rez_dict=True) if _['ФИО'] == fio]
-        if list_zap == False:
-            CQT.msgbox(f'Не удалось выгрузить журнал')
+        if not fio:
+            CQT.msgbox('Не указан исполнитель строки журнала.')
             return
+        request_id = os.urandom(16).hex()
+        list_zap = CSQ.custom_request_c(
+            self.db_naryd,
+            'SELECT jurnal.*, ? AS "__проверка_журнала" FROM jurnal '
+            'WHERE "Номер_наряда" = ? AND "ФИО" = ? ORDER BY "Дата", "Пномер"',
+            list_of_lists_c=[[request_id, int(nom_nar), fio]], rez_dict=True, hat_c=False, lazy_method_hours=0)
+        if not isinstance(list_zap, list) or not list_zap or any(
+                not isinstance(item, dict) or item.get('__проверка_журнала') != request_id for item in list_zap):
+            CQT.msgbox(f'Наряд №{nom_nar}: актуальный журнал не получен или удалён. Обновите список.')
+            return
+        for item in list_zap:
+            item.pop('__проверка_журнала')
         list_zap.insert(0, CPY.deepcopy(list_zap[0]))
         list_zap[0]['Дата'] = '2000-02-03 22:50:32'
         list_zap[0]['Пномер'] = -1
@@ -4968,7 +5008,22 @@ WHERE plan.poki = {self.place.poki}
         return list_zap
 
     @CQT.onerror
-    def check_hstory_jur(self, list_zap, curren_pnum=None):
+    def check_hstory_jur(self, list_zap, curren_pnum=None, before_list=None):
+        if not isinstance(list_zap, list) or len(list_zap) < 3:
+            CQT.msgbox('Не получен журнал для проверки.')
+            return
+        for item in list_zap[1:-1]:
+            if not F.is_date(item.get('Дата', ''), '%Y-%m-%d %H:%M:%S'):
+                CQT.msgbox(f'Строка №{item.get("Пномер")}: некорректная дата журнала.')
+                return
+            if item.get('Статус') not in ('Начат', 'Приостановлен', 'Завершен'):
+                CQT.msgbox(f'Строка №{item.get("Пномер")}: некорректный статус журнала.')
+                return
+        list_zap[1:-1] = sorted(list_zap[1:-1], key=lambda item: (item['Дата'], int(item['Пномер'])))
+        if list_zap[1]['Статус'] != 'Начат':
+            CQT.msgbox(f'{list_zap[1]["ФИО"]}, наряд №{list_zap[1]["Номер_наряда"]}: '
+                       f'остановка {list_zap[1]["Дата"]} без начала.')
+            return
         for i in range(1, len(list_zap) - 1):
             previos_date = list_zap[i - 1]['Дата']
             previos_status = list_zap[i - 1]['Статус']
@@ -4981,10 +5036,12 @@ WHERE plan.poki = {self.place.poki}
             current_date = F.strtodate(list_zap[i]['Дата'])
             current_status = list_zap[i]['Статус']
             if current_date <= previos_date:
-                CQT.msgbox(f'В строке {list_zap[i]} \n {current_date} не может быть меньше {previos_date}')
+                CQT.msgbox(f'Наряд №{list_zap[i]["Номер_наряда"]}: время строки №{list_zap[i]["Пномер"]} '
+                           f'должно быть позже строки №{previos_pnom}.')
                 return
             if current_date >= next_date:
-                CQT.msgbox(f'В строке {list_zap[i]} \n {current_date} не может быть больше {next_date}')
+                CQT.msgbox(f'Наряд №{list_zap[i]["Номер_наряда"]}: время строки №{list_zap[i]["Пномер"]} '
+                           f'должно быть раньше строки №{list_zap[i + 1]["Пномер"]}.')
                 return
 
             if current_status == 'Начат':
@@ -5028,8 +5085,148 @@ WHERE plan.poki = {self.place.poki}
                 if next_status == 'Начат':
                     CQT.msgbox(f'№ {list_zap[i]["Пномер"]} Нельзя завершить до начала')
                     return
-            if curren_pnum and int(list_zap[i]['Пномер']) == curren_pnum:
-                return True
+        return self.__check_journal_day(list_zap, before_list)
+
+    @CQT.onerror
+    def __check_journal_day(self, list_zap, before_list):
+        rows = [item for item in list_zap if int(item['Пномер']) != -1]
+        fio = rows[0]['ФИО']
+        nom_nar = int(rows[0]['Номер_наряда'])
+        if any(item['ФИО'] != fio or int(item['Номер_наряда']) != nom_nar for item in rows):
+            CQT.msgbox('Изменились наряд или исполнитель. Повторите выбор строки.')
+            return
+        request_id = os.urandom(16).hex()
+        history = CSQ.custom_request_c(
+            self.db_naryd,
+            'SELECT "Пномер", "Номер_наряда", "ФИО", "Дата", "Статус", "Примечание", '
+            '? AS "__проверка_дня" FROM jurnal WHERE "ФИО" = ? ORDER BY "Дата", "Пномер"',
+            list_of_lists_c=[[request_id, fio]], rez_dict=True, hat_c=False, lazy_method_hours=0)
+        if not isinstance(history, list) or not history or any(
+                not isinstance(item, dict) or item.get('__проверка_дня') != request_id for item in history):
+            CQT.msgbox(f'{fio}: актуальная история за день не получена. Повторите проверку.')
+            return
+        fields = ('Пномер', 'Номер_наряда', 'ФИО', 'Дата', 'Статус', 'Примечание')
+        current_rows = [item for item in history if int(item['Номер_наряда']) == nom_nar]
+        if before_list is not None:
+            before_rows = [item for item in before_list if int(item['Пномер']) != -1]
+            if {int(item['Пномер']): tuple(item.get(field) for field in fields) for item in current_rows} != {
+                    int(item['Пномер']): tuple(item.get(field) for field in fields) for item in before_rows}:
+                CQT.msgbox(f'Наряд №{nom_nar}: журнал изменился во время проверки. Обновите список.')
+                return
+        else:
+            before_rows = current_rows
+        old_rows = {int(item['Пномер']): item for item in before_rows}
+        new_rows = {int(item['Пномер']): item for item in rows}
+        changed_ids = {pk for pk in old_rows.keys() | new_rows.keys()
+                       if pk not in old_rows or pk not in new_rows or any(
+                           old_rows[pk].get(field) != new_rows[pk].get(field) for field in ('Дата', 'Статус'))}
+        if not changed_ids:
+            changed_ids = set(new_rows)
+        days = set()
+        for chain in (before_rows, rows):
+            start = None
+            for item in sorted(chain, key=lambda row: (str(row.get('Дата') or ''), int(row['Пномер']))):
+                if not F.is_date(item.get('Дата', ''), '%Y-%m-%d %H:%M:%S'):
+                    CQT.msgbox(f'Наряд №{nom_nar}, строка №{item["Пномер"]}: некорректная дата.')
+                    return
+                if int(item['Пномер']) in changed_ids:
+                    days.add(item['Дата'][:10])
+                    if start is not None:
+                        days.add(start['Дата'][:10])
+                if item['Статус'] == 'Начат':
+                    start = item
+                elif item['Статус'] in ('Приостановлен', 'Завершен'):
+                    if start is not None and int(start['Пномер']) in changed_ids:
+                        days.add(item['Дата'][:10])
+                    start = None
+        if rows[-1]['Статус'] == 'Начат' and int(rows[-1]['Пномер']) in changed_ids:
+            for item in history:
+                if F.is_date(item.get('Дата', ''), '%Y-%m-%d %H:%M:%S') and item['Дата'] >= rows[-1]['Дата']:
+                    days.add(item['Дата'][:10])
+        day_start = F.strtodate(min(days) + ' 00:00:00')
+        day_end = F.strtodate(F.date_add_days(max(days) + ' 00:00:00', 1))
+        groups = CSQ.custom_request_c(
+            self.db_naryd,
+            'SELECT ? AS "__проверка_дня", NULL AS id_nar, NULL AS id_group '
+            'UNION ALL SELECT ?, id_nar, id_group FROM naryad_groups WHERE fio = ?',
+            list_of_lists_c=[[request_id, request_id, fio]], rez_dict=True, hat_c=False, lazy_method_hours=0)
+        if not isinstance(groups, list) or not groups or any(
+                not isinstance(item, dict) or item.get('__проверка_дня') != request_id for item in groups):
+            CQT.msgbox(f'{fio}: связи групп не получены. Повторите проверку.')
+            return
+        group_ids = {}
+        for item in groups:
+            if item['id_nar'] is not None and item['id_group'] is not None:
+                group_ids.setdefault(int(item['id_nar']), set()).add(item['id_group'])
+        chains = {}
+        for item in history:
+            if int(item['Номер_наряда']) != nom_nar:
+                chains.setdefault(int(item['Номер_наряда']), []).append(item)
+        chains[nom_nar] = rows
+        intervals = {}
+        for number, chain in chains.items():
+            start = None
+            previous_status = None
+            intervals[number] = []
+            for item in sorted(chain, key=lambda row: (str(row.get('Дата') or ''), int(row['Пномер']))):
+                if not F.is_date(item.get('Дата', ''), '%Y-%m-%d %H:%M:%S'):
+                    CQT.msgbox(f'{fio}, наряд №{number}, строка №{item["Пномер"]}: некорректная дата.')
+                    return
+                date = F.strtodate(item['Дата'])
+                status = item['Статус']
+                if status not in ('Начат', 'Приостановлен', 'Завершен'):
+                    CQT.msgbox(f'{fio}, наряд №{number}, строка №{item["Пномер"]}: некорректный статус.')
+                    return
+                if date >= day_end:
+                    if start is not None:
+                        intervals[number].append((start, item if status != 'Начат' else None))
+                        start = None
+                    break
+                if previous_status == 'Завершен' and date >= day_start:
+                    CQT.msgbox(f'{fio}, {date:%d.%m.%Y}: наряд №{number}, '
+                               f'запись {date:%H:%M:%S} после завершения.')
+                    return
+                previous_status = status
+                if status == 'Начат':
+                    if start is not None:
+                        if date >= day_start:
+                            CQT.msgbox(f'{fio}, {date:%d.%m.%Y}: наряд №{number} начат повторно '
+                                       f'в {date:%H:%M:%S}, нет остановки после {start["Дата"]}.')
+                            return
+                    start = item
+                else:
+                    if start is None:
+                        if date >= day_start:
+                            CQT.msgbox(f'{fio}, {date:%d.%m.%Y}: наряд №{number}, '
+                                       f'остановка {date:%H:%M:%S} без начала.')
+                            return
+                    else:
+                        if date <= F.strtodate(start['Дата']) and date >= day_start:
+                            CQT.msgbox(f'{fio}, наряд №{number}: остановка должна быть позже начала.')
+                            return
+                        if date >= day_start:
+                            intervals[number].append((start, item))
+                    start = None
+            if start is not None:
+                intervals[number].append((start, None))
+        for first_number, first_fragments in intervals.items():
+            for start, stop in first_fragments:
+                left = max(F.strtodate(start['Дата']), day_start)
+                right = F.strtodate(stop['Дата']) if stop is not None else day_end
+                for number, fragments in intervals.items():
+                    if number <= first_number or group_ids.get(first_number, set()) & group_ids.get(number, set()):
+                        continue
+                    for other_start, other_stop in fragments:
+                        other_left = max(F.strtodate(other_start['Дата']), day_start)
+                        other_right = F.strtodate(other_stop['Дата']) if other_stop is not None else day_end
+                        overlap_start = max(left, other_left)
+                        overlap_end = min(right, other_right, day_end)
+                        if overlap_start < overlap_end:
+                            CQT.msgbox(f'{fio}, {overlap_start:%d.%m.%Y}: пересекаются наряды №{first_number} и №{number}.\n'
+                                       f'№{first_number}: {start["Дата"]} — {stop["Дата"] if stop else "нет остановки"}.\n'
+                                       f'№{number}: {other_start["Дата"]} — '
+                                       f'{other_stop["Дата"] if other_stop else "нет остановки"}.')
+                            return
         return True
 
     @CQT.onerror
@@ -5047,6 +5244,8 @@ WHERE plan.poki = {self.place.poki}
         tbl_data[c_row + 1]['Примечание'] = '*копия'
         tbl_data[c_row + 1]['Пномер'] = ''
         CQT.fill_wtabl(tbl_data, tbl_j, auto_type=False, list_column_widths=CMS.load_column_widths(self, tbl_j))
+        EditJournalManager.set_state(tbl_j, None)
+        tbl_j.selectRow(c_row + 1)
 
         self.ui.btn_apply_deladd_row_jur.setText('Применить*')
         return
@@ -5062,32 +5261,66 @@ WHERE plan.poki = {self.place.poki}
     @CQT.onerror
     def apply_deladd_row_jur(self, *args):
         tbl = self.ui.tbl_prosmotr_nar_jurnal
-        nom_nar = int(tbl.item(tbl.currentRow(), CQT.num_col_by_name_c(tbl, 'Номер_наряда')).text())
-        fio = tbl.item(tbl.currentRow(), CQT.num_col_by_name_c(tbl, 'ФИО')).text()
-        list_tbl = self.load_jurnal_by_user(nom_nar, fio)
-        if not self.check_hstory_jur(list_tbl):
+        if tbl.currentRow() == -1:
+            CQT.msgbox('Не выбрана запись в журнале.')
             return
         current_state = EditJournalManager.get_current_state(tbl)
-        log_message = None
         if not isinstance(current_state, EditJournalState):
             CQT.msgbox(f'ОШибка учета данных редактирования')
             return
+        nom_nar = int(tbl.item(tbl.currentRow(), CQT.num_col_by_name_c(tbl, 'Номер_наряда')).text())
+        fio = tbl.item(tbl.currentRow(), CQT.num_col_by_name_c(tbl, 'ФИО')).text()
+        row = CQT.get_dict_line_form_tbl(tbl)
+        if current_state.fio != fio:
+            CQT.msgbox('Изменился исполнитель. Повторите выбор строки.')
+            return
+        list_tbl = self.load_jurnal_by_user(nom_nar, fio)
+        if list_tbl is None:
+            return
+        before_list = CPY.deepcopy(list_tbl)
+        log_message = None
+        if current_state.action == EditJournalActions.EDIT_STATUS:
+            if str(current_state.pk) != str(row['Пномер']):
+                CQT.msgbox('Выбрана другая строка. Повторите выбор статуса.')
+                return
+            selected = [item for item in list_tbl[1:-1] if int(item['Пномер']) == int(current_state.pk)]
+            if len(selected) != 1 or any(selected[0].get(field) != row.get(field) for field in ('Дата', 'Статус')):
+                CQT.msgbox(f'Строка №{current_state.pk} изменена или удалена. Обновите журнал.')
+                return
+            selected[0]['Статус'] = current_state.status
+        elif current_state.action == EditJournalActions.ADD:
+            if str(row['Пномер']) != '99999999' or not current_state.date or row['Дата'] != current_state.date:
+                CQT.msgbox('Задайте дату и статус добавляемой строки кнопкой установки времени.')
+                return
+            list_tbl.insert(-1, dict(before_list[1], Пномер=99999999, Номер_наряда=nom_nar, ФИО=fio,
+                                    Дата=current_state.date, Статус=current_state.status,
+                                    Примечание=row.get('Примечание') or '', Подытог=0, Подытог_нормы=0))
+        else:
+            CQT.msgbox('Не определено действие с журналом.')
+            return
+        if not self.check_hstory_jur(list_tbl, before_list=before_list):
+            return
         if current_state.action == EditJournalActions.EDIT_STATUS:
             with CMS.ReportNarChanges(nom_nar=nom_nar, fio=fio, title='[Создание] Изменение статуса журнала'):
-                journal = CMS.Jurnal_nar(self.db_naryd, nom_nar, fio)
-                is_idle = journal.is_idle()
-                cr_idx = journal.update_row(self.DICT_EMPLOEE_FULL, '', current_state.pk, is_idle=is_idle,
-                                            state=current_state.status)
+                cr_idx = CSQ.custom_request_c(
+                    self.db_naryd,
+                    'UPDATE jurnal SET "Статус" = ? WHERE "Пномер" = ? AND "Номер_наряда" = ? '
+                    'AND "ФИО" = ? AND "Дата" = ? AND "Статус" = ? RETURNING "Пномер"',
+                    list_of_lists_c=[[current_state.status, int(current_state.pk), nom_nar, fio, row['Дата'], row['Статус']]],
+                    rez_dict=True, hat_c=False)
+                if not isinstance(cr_idx, list) or len(cr_idx) != 1 or cr_idx[0].get('Пномер') != int(current_state.pk):
+                    CQT.msgbox('Строка изменилась или изменение статуса не подтверждено. Обновите журнал.')
+                    return
                 cr_idx and CQT.msgbox(f'Статус: {current_state.status} успешно применен')
 
         if current_state.action == EditJournalActions.ADD:
             with CMS.ReportNarChanges(nom_nar=nom_nar, fio=fio, title='[Создание] Создание строки журнала'):
                 start_num = None
-                data_jur = CMS.Jurnal_nar(self.db_naryd, nom_nar, fio)
+                data_jur = CMS.Jurnal_nar(self.db_naryd, nom_nar, fio, list_dicts_jur=before_list[1:-1])
                 if current_state.status in ('Приостановлен', 'Завершен'):
                     fl_9999 = False
                     for i in range(len(list_tbl) - 1, -1, -1):
-                        if list_tbl[i]['Пномер'] == '99999999':
+                        if int(list_tbl[i]['Пномер']) == 99999999:
                             fl_9999 = True
                         if fl_9999 and list_tbl[i]['Статус'] == 'Начат':
                             start_num = list_tbl[i]['Пномер']
@@ -5097,8 +5330,12 @@ WHERE plan.poki = {self.place.poki}
                         return
                     data_jur.set_selected_fragment(int(start_num))
 
-            data_jur.add_new_row(self.DICT_EMPLOEE_FULL_WITH_DEL, current_state.fio, current_state.date, current_state.status,
-                                 current_state.comment)
+                cr_idx = data_jur.add_new_row(self.DICT_EMPLOEE_FULL_WITH_DEL, current_state.fio, current_state.date, current_state.status,
+                                 row.get('Примечание') or '')
+                if not cr_idx:
+                    CQT.msgbox('Добавление строки не подтверждено. Обновите журнал.')
+                    return
+        EditJournalManager.set_state(tbl, None)
         CMS.recalc_naryad(pk_naryad=nom_nar, fio=fio)
         self.tbl_prosmotr_nar_click()
         self.ui.btn_apply_deladd_row_jur.setText('Применить')
@@ -5111,6 +5348,9 @@ WHERE plan.poki = {self.place.poki}
         current_new_date_time = self.ui.dt_edit_time_jur.text()
         current_status = self.ui.cmb_edit_time_jur.currentText()
         nf_pnum = CQT.num_col_by_name_c(tbl_j, 'Пномер')
+        if tbl_j.item(c_row, nf_pnum).text() not in ('', '99999999'):
+            CQT.msgbox('Сначала добавьте строку журнала.')
+            return
         tbl_j.item(c_row, nf_pnum).setText('999999999')
         CQT.set_val_tbl_by_name(tbl_j, c_row, 'Пномер', '99999999')
         CQT.set_val_tbl_by_name(tbl_j, c_row, 'Статус', current_status)
@@ -5127,6 +5367,7 @@ WHERE plan.poki = {self.place.poki}
                 status=current_status,
                 comment=comment,
                 fio=fio,
+                date=current_new_date_time,
             )
         )
 
@@ -5141,13 +5382,21 @@ WHERE plan.poki = {self.place.poki}
             return CQT.msgbox('Статус некорректный')
         row = CQT.get_dict_line_form_tbl(tbl_j)
         pk = row.get('Пномер')
+        if str(pk) in ('', '99999999', '999999999'):
+            current_state = EditJournalManager.get_current_state(tbl_j)
+            if isinstance(current_state, EditJournalState) and current_state.action == EditJournalActions.ADD:
+                EditJournalManager.set_state(tbl_j, current_state._replace(status=status))
+                CQT.set_val_tbl_by_name(tbl_j, c_row, 'Статус', status)
+            return
         if pk and status:
             EditJournalManager.set_state(
                 tbl_j,
                 EditJournalState(
                     pk=pk,
                     action=EditJournalActions.EDIT_STATUS,
-                    status=status
+                    status=status,
+                    fio=row['ФИО'],
+                    date=row['Дата'],
                 )
             )
 
@@ -5208,20 +5457,31 @@ WHERE plan.poki = {self.place.poki}
         abstr_list = self.load_jurnal_by_user(nom_nar, fio)
         if abstr_list == None:
             return
+        before_list = CPY.deepcopy(abstr_list)
+        selected = [item for item in before_list[1:-1] if int(item['Пномер']) == por_nom]
+        if len(selected) != 1 or any(selected[0].get(field) != row.get(field) for field in ('Дата', 'Статус')):
+            CQT.msgbox(f'Строка №{por_nom} изменена или удалена. Обновите журнал.')
+            return
         result = edit_abstract_current_row_jur(self, abstr_list, por_nom)
         if result == False:
             return
         abstr_list, current_new_date_time, current_status = result
-        if not self.check_hstory_jur(abstr_list, por_nom):
+        if not self.check_hstory_jur(abstr_list, por_nom, before_list=before_list):
             return
         with CMS.ReportNarChanges(nom_nar=nom_nar, fio=fio, title='[Создание] Вкладка "Просмотр нарядов" корректировка'):  # 30.04.2026
-            rez = CSQ.custom_request_c(self.db_naryd, f"""UPDATE jurnal SET "Дата" = '{current_new_date_time}' , 
-             "Статус" = '{current_status}' WHERE "Пномер" = {por_nom};""")
-            if rez == False:
-                CQT.msgbox(f'ОШибка, не занесено')
+            rez = CSQ.custom_request_c(
+                self.db_naryd,
+                'UPDATE jurnal SET "Дата" = ?, "Штамп" = ?, "Статус" = ? '
+                'WHERE "Пномер" = ? AND "Номер_наряда" = ? AND "ФИО" = ? '
+                'AND "Дата" = ? AND "Статус" = ? RETURNING "Пномер"',
+                list_of_lists_c=[[current_new_date_time, F.shtamp_from_date(current_new_date_time), current_status,
+                                  por_nom, nom_nar, fio, selected[0]['Дата'], selected[0]['Статус']]],
+                rez_dict=True, hat_c=False)
+            if not isinstance(rez, list) or len(rez) != 1 or rez[0].get('Пномер') != por_nom:
+                CQT.msgbox('Строка изменилась или запись не подтверждена. Обновите журнал.')
                 return
 
-            jur = CMS.Jurnal_nar(self.db_naryd, nom_nar, fio)
+            jur = CMS.Jurnal_nar(self.db_naryd, nom_nar, fio, list_dicts_jur=abstr_list[1:-1])
             por_nom = jur.get_s_num_start(por_nom)
             if por_nom == False:
                 CQT.msgbox(f'ОШибка, не занесено')
