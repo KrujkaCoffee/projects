@@ -2820,6 +2820,51 @@ where naryad."Пномер" = {pnom};"""
 
         return False
 
+    def __finish_otk_preview(self, operations: str) -> bool:
+        if self.place.poki != 1:
+            return False
+        for item in (operations or '').split('|'):
+            info = self.DICT_OPER_NAME.get(item.split('$')[-1], {})
+            if F.valm(info.get('kontrol_opers')) == 1 and F.valm(info.get('is_finish_otk')) == 1:
+                return True
+        return False
+
+    def _last_main_operations(self, res, dse_id, oper_nom):
+        print(f'[ОТК ветки] {os.path.abspath(self._last_main_operations.__code__.co_filename)}')
+        start = next((i for i, d in enumerate(res) if F.valm(d['Номерпп']) == dse_id), None)
+        if start is None:
+            return []
+        root = res[start]
+        ops = root['Операции']
+        stop = next((i for i, op in enumerate(ops) if op['Опер_номер'] == oper_nom), None)
+        if stop is None:
+            return []
+
+        root_level = int(root['Уровень'])
+        search_level = root_level
+        result = []
+        for i in range(start, len(res)):
+            dse = res[i]
+            level = int(dse['Уровень'])
+            if i != start and level <= root_level:
+                break
+            if level > search_level:
+                continue
+            candidates = ops[:stop] if i == start else dse['Операции']
+            for op in reversed(candidates):
+                info = self.DICT_OPER.get(op['Опер_код'])
+                if not info or F.valm(info.get('kontrol_opers')) == 1:
+                    continue
+                aux = info.get('Вспомогат', op.get('Опер_вспомогательная', 1))
+                if aux not in (0, '0', None, ''):
+                    continue
+                result.append({'dse_id': F.valm(dse['Номерпп']), 'prev_oper_nom': op['Опер_номер']})
+                search_level = level
+                break
+            else:
+                search_level = level + 1
+        return result
+
     @CQT.onerror
     def get_list_last_base_nar(self, nom_mk, nom_nar):#TODO учитывать комплекты по новой схеме FactorySets(id_mk)
 
@@ -2880,7 +2925,7 @@ where naryad."Пномер" = {pnom};"""
                  'prev_oper_rc': prev_oper_rc, 'prev_oper_kod': prev_oper_kod})
             return list_predv_opers
 
-        def get_last_base_oper_nar(self, dse_id: int, oper_nom, res, list_nar):
+        def get_last_base_oper_nar(self, dse_id: int, oper_nom, res, list_nar, preview):
 
             def get_last_base_oper(self, dse_id: int, oper_nom, res):
                 list_predv_opers = []
@@ -2913,19 +2958,31 @@ where naryad."Пномер" = {pnom};"""
                 return list_oper_for_check
 
             list_base_oper_nar = []
-            list_last_base_oper = get_last_base_oper(self, dse_id, oper_nom, res)
+            if preview:
+                list_last_base_oper = self._last_main_operations(res, dse_id, oper_nom)
+            else:
+                list_last_base_oper = get_last_base_oper(self, dse_id, oper_nom, res)
             if list_last_base_oper == None:
                 return
             for base in list_last_base_oper:
                 base_id = base['dse_id']
                 base_nomop = base['prev_oper_nom']
+                first_match = len(list_base_oper_nar)
                 for nar in list_nar:
+                    if preview and nar['Пномер'] == resp['Пномер']:
+                        continue
                     list_dse_id = nar['ДСЕ_ID'].split('|')
                     list_opers_id = nar['Операции'].split('|')
                     for i in range(len(list_dse_id)):
                         nom_oper_id = list_opers_id[i].split('$')[0]
                         if int(list_dse_id[i]) == base_id and nom_oper_id == base_nomop:
                             list_base_oper_nar.append(nar['Пномер'])
+                if preview:
+                    matched = sorted(set(list_base_oper_nar[first_match:]))
+                    print(f'[ОТК ветки] ДСЕ {base_id}, операция {base_nomop}, наряды {matched}')
+            if preview:
+                print(f'[ОТК тест] МК {nom_mk}, контроль {nom_nar}, '
+                      f'операции {list_last_base_oper}, наряды {sorted(set(list_base_oper_nar))}')
             return list_base_oper_nar
 
         ret_set = set()
@@ -2946,7 +3003,8 @@ where naryad."Пномер" = {pnom};"""
             dse_id = list_dse_id[i]
             oper_nom, name = list_opers_id[i].split('$')
             if name in self.DICT_OPER_NAME and self.DICT_OPER_NAME[name]['kontrol_opers']:
-                nars = get_last_base_oper_nar(self, int(dse_id), oper_nom, res, list_nar)
+                preview = self.__finish_otk_preview(list_opers_id[i])
+                nars = get_last_base_oper_nar(self, int(dse_id), oper_nom, res, list_nar, preview)
                 if nars:
                     for nar in nars:
                         ret_set.add(nar)
@@ -3185,6 +3243,9 @@ where naryad."Пномер" = {pnom};"""
 
         if self.is_nar_for_otk(dict_row['Операции']) and autsource == 0:
             list_nar = self.get_list_last_base_nar(dict_row['Номер_мк'], dict_row['Пномер'])
+            if self.__finish_otk_preview(dict_row['Операции']) and not list_nar:
+                CQT.clear_tbl(self.ui.tbl_list_empl_for_kontr)
+                return
             self.ui.lbl_nnar_for_control.setText(', '.join([str(_) for _ in list_nar]))
             set_users = set()
             list_nars_o = CMS.Naryad_list(set(list_nar))
@@ -3209,6 +3270,8 @@ where naryad."Пномер" = {pnom};"""
                                   conn_func_checked_row_col=self.select_empl_for_kontr)
             self.ui.fr_otk.setHidden(False)
             self.fill_state_otk(self.ui.cmb_state_otk)
+            if self.__finish_otk_preview(dict_row['Операции']):
+                self.ui.cmb_state_otk.setEnabled(False)
             # fill_cmb_empl_for_otk(self,get_lust_empl_from_mk(self,nom_mk))
 
 

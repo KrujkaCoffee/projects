@@ -1148,14 +1148,9 @@ class mywindow(QtWidgets.QMainWindow):
         tabs = self.ui.tabWidget
         if tabs.currentWidget() is not self.ui.tab_edit_TK and self.tk_editor_is_open():
             if self.current_tk_modified:
-                message = (
-                    'Сохранить изменения и закрыть техкарту? '
-                    'Чтобы применить правки из таблиц, сначала выберите «Отмена».'
-                )
-                can_leave = self.confirm_tk_close(message) and self.save_tk_vklad()
+                can_leave = self.save_tk_vklad()
             else:
-                message = 'Закрыть техкарту? Чтобы сохранить правки, выберите «Отмена» и сохраните техкарту.'
-                can_leave = self.confirm_tk_close(message) and self.close_tk_editor()
+                can_leave = self.close_tk_editor()
             if not can_leave:
                 tabs.setCurrentWidget(self.ui.tab_edit_TK)
                 return
@@ -1819,7 +1814,8 @@ class mywindow(QtWidgets.QMainWindow):
         nom_mk = self.ui.tbl_isp_mk.item(row, kol_nom_mk).text()
         if not self.vibor_dse(nom_mk):
             return
-        self.load_redaktor_tk(nom_mk)
+        if not self.load_redaktor_tk(nom_mk):
+            return
         resource = CMS.load_res(nom_mk) #01.01.25
         self.ui.tbl_isp_mk.setProperty('current_mk', nom_mk)
         self.ui.tbl_isp_mk.setProperty('resource', resource)
@@ -2157,34 +2153,33 @@ class mywindow(QtWidgets.QMainWindow):
 
         if nazv_dse.text() == '':
             CQT.msgbox('Не заполнено название ДСЕ')
-            return
+            return False
         if n_tk.text() == '':
             CQT.msgbox('Не заполнен номер технологической карты')
-            return
+            return False
         ima = n_tk.text() + '_' + n_dse.text() + ".txt"
         if F.existence_file_c(F.scfg("add_docs")) == False:
             CQT.msgbox('Не найден каталог с ТК')
-            return
+            return False
 
         if po_mk == False:
             spisok_tk = F.open_file_c(F.scfg("add_docs") + os.sep + ima, False, '|', pickl=True, propuski=True)
             where = f'WHERE TRIM("Номенклатурный_номер") = {n_dse.text()!r} AND poki = {self.place.poki}'
 
-            if spisok_tk == ['']:
-                rez = CQT.msgboxgYN('Не найдена ТК, Создать техкарту заново?')
-                if rez:
-
-                    CSQ.custom_request_c(
-                        self.db_dse,
-                        f"""UPDATE dse SET "Номер_техкарты" = '{n_tk.text()}' {where}""")
-                    self.obnov_dse()
-
-                    self.save_tk()
-                else:
+            is_new_tk = spisok_tk == ['']
+            if is_new_tk:
+                if not CQT.msgboxgYN('Не найдена ТК, Создать техкарту заново?') or not self.save_tk():
                     return False
-            if current_row == -1: #01.04.2026
-                return
-            if self.ui.tblw_dse.item(current_row, CQT.num_col_by_name_c(self.ui.tblw_dse,'Номер_техкарты')).text() == '':
+            elif not spisok_tk or len(spisok_tk) < 10:
+                CQT.msgbox('Не удалось прочитать заголовок техкарты.')
+                return False
+
+            update_tk_number = is_new_tk
+            if not is_new_tk and current_row >= 0:
+                tbl_dse = self.ui.tblw_dse
+                tk_cell = tbl_dse.item(current_row, CQT.num_col_by_name_c(tbl_dse, 'Номер_техкарты'))
+                update_tk_number = tk_cell is not None and tk_cell.text() == ''
+            if update_tk_number:
                 CSQ.custom_request_c(self.db_dse,
                            f"""UPDATE dse SET "Номер_техкарты" = '{n_tk.text()}' {where}""")
                 self.obnov_dse()
@@ -2195,9 +2190,9 @@ class mywindow(QtWidgets.QMainWindow):
 
         else:
             spisok_tk = F.open_file_c(F.scfg("Mk") + os.sep + po_mk + os.sep + ima, False, '|', pickl=True, propuski=True)
-            if spisok_tk == ['']:
+            if not spisok_tk or len(spisok_tk) < 10:
                 CQT.msgbox('Не найдена ТК')
-                return
+                return False
             F.copy_file_c(F.scfg("Mk") + os.sep + po_mk + os.sep + ima.replace('.txt', '.pickle'),
                           F.put_po_umolch() + os.sep + "tmp_tk")
             self.set_glob_tk_title(
@@ -2212,7 +2207,7 @@ class mywindow(QtWidgets.QMainWindow):
         self.zapoln_tree_spiskom(sp_tree)
         self.load_param_from_dxf(sp_tree)
         self.ui.tree.setCurrentIndex(self.ui.tree.model().index(0, 0))
-        return
+        return True
 
 
     @CQT.onerror
@@ -2678,6 +2673,9 @@ class mywindow(QtWidgets.QMainWindow):
     def zapoln_tree_spiskom(self, spisok):
         spisok = self.obnovit_numeraciy(spisok)
         tree = self.ui.tree
+        previous_rows = None
+        if self.tk_editor_is_open() and not self.current_tk_modified:
+            previous_rows = CQT.list_from_tree_c(tree)
         tree.clear()
 
         n = 0
@@ -2707,6 +2705,8 @@ class mywindow(QtWidgets.QMainWindow):
             tree.addTopLevelItem(root)
             tree.expandItem(root)
             n += 1
+        if previous_rows is not None and previous_rows != CQT.list_from_tree_c(tree):
+            self.mark_tk_modified_status()
         try:
             tree.setCurrentItem(root)
         except:
@@ -2996,7 +2996,8 @@ class mywindow(QtWidgets.QMainWindow):
 
 
 
-        rez = self.block_tk(naim_dse.text(), n_dse.text())
+        lock_key = (naim_dse.text(), n_dse.text())
+        rez = self.block_tk(*lock_key)
         if rez != True:
             CQT.msgbox(f'Техкарта на редактировании {rez}')
             self.ui.pushButton_sozd.setEnabled(False)
@@ -3005,8 +3006,8 @@ class mywindow(QtWidgets.QMainWindow):
             self.ui.pushButton_sozd.setEnabled(True)
 
         with CQT.block_all_obj_resize(self):
-            rez = self.load_redaktor_tk(nom_mk)
-            if rez == False:
+            if not self.load_redaktor_tk(nom_mk):
+                self.unblock_tk(*lock_key)
                 return
 
             self.ui.tab_kar.setRowCount(0)
@@ -3509,7 +3510,10 @@ class mywindow(QtWidgets.QMainWindow):
         while it.value():
             currentItem = it.value()
             if currentItem.text(3) == str(ID):
-                currentItem.setText(kol, item)
+                if currentItem.text(kol) != item:
+                    currentItem.setText(kol, item)
+                    if self.tk_editor_is_open():
+                        self.mark_tk_modified_status()
                 return
             it += 1
 
